@@ -2,7 +2,9 @@
 
 Find structurally similar Python functions, methods and classes in a single checkout. Each measured pair includes a distance and a short list of differences with source lines. Similar structures can serve different purposes. Use the evidence to decide which pairs deserve a closer look.
 
-Use Python 3.12 or later. Run `uv sync` at the project root and activate the environment, or prefix the commands with `uv run`. To scan another checkout, use the installed `codesim` executable from that directory.
+Building from source requires Python 3.12 or later and Rust 1.85 or later. Run `uv sync` at the project root. The maturin build backend compiles `codesim._ted` with Cargo and PyO3. Activate the environment or prefix the commands with `uv run`. To scan another checkout, use the installed `codesim` executable from that directory.
+
+After editing Rust code, rebuild with `uv sync --reinstall-package codesim`. Include `--extra embedding` if you use the optional encoder. Set `CARGO_BUILD_JOBS=1` to compile one crate at a time.
 
 To keep the machine responsive during a scan, start with `codesim scan . jobs=1`. The default `jobs=0` uses all available CPU cores for exact comparisons. Each worker needs memory for its own tree distance calculation. `jobs` does not limit the encoder's batch size.
 
@@ -36,6 +38,7 @@ exclude: ["migrations/**"]
 | `threshold` | `0.3`, the maximum normalized distance published by a scan. |
 | `kind` | `all`, or restrict indexing to `function`, `method` or `class`. |
 | `min_nodes`, `max_nodes` | `30` to enter the index, `3000` to measure. Larger candidates appear in `not_measured` with cosine scores. |
+| `ted.engine` | `rust` uses the native APTED extension. Select `python` explicitly to run the reference implementation. |
 | `wl.iterations`, `wl.dimensions_log2` | `3` Weisfeiler–Lehman rounds and `20` for a vector with 2²⁰ columns. |
 | `candidates.top_k`, `candidates.min_cosine` | Up to `10` neighbors per unit per search with cosine similarity of at least `0.5`. |
 | `exclude` | `[]`, extra glob patterns relative to the scan root. |
@@ -43,7 +46,13 @@ exclude: ["migrations/**"]
 | `profile` | `false`. Set to `true` to print timings and measurement progress to standard error. |
 | `output.max_differences` | `10` groups of edits per pair. |
 
-The Weisfeiler–Lehman (WL) search can miss pairs. For selected pairs, `apted` 1.0.3 computes tree edit distance. We chose it after verifying the fractional cost of 0.25 and the relabeling, insertion and deletion mappings on Python 3.12. Distance is the edit cost divided by the combined node count. A function or method's declared name is metadata. External names and attributes remain significant. Static analysis treats dynamically created names as external.
+The Weisfeiler–Lehman (WL) search can miss pairs. For selected pairs, distance is the minimum tree edit cost divided by the combined node count. A function or method's declared name is metadata. External names and attributes remain significant. Static analysis treats dynamically created names as external.
+
+## Tree edit distance
+
+The default engine uses the MIT-licensed Rust crate [`apted` 0.1.1](https://docs.rs/apted/0.1.1/apted/). Each scan assigns integer IDs to labels and encodes each measured tree in postorder. Rust releases the Python interpreter lock during comparison and returns node indices for the explanation. The Python reference uses `apted` 1.0.3, verified on Python 3.12 with fractional relabeling, insertion and deletion mappings. Both engines can choose different edits when several mappings have the same minimum cost.
+
+The Rust crate stores costs in `f32`. To preserve decimal weights, codesim scales costs to integers and divides the result by the scale. For example, `name_weight=0.33` makes an insertion cost 100 and a spelling change cost 33. The reduced denominator times the combined node count must fit within 2²⁴. The final digits can differ from Python's floating-point sums. If the requested precision exceeds this limit, codesim reports an error. To run the same comparison with Python, add `ted.engine=python`. An unavailable extension or a computation error also stops the Rust run.
 
 ## Finding bottlenecks
 
@@ -51,7 +60,7 @@ Use `profile=true jobs=1` with `scan` or `compare` to see where time goes. Profi
 
 `wall` measures elapsed time in the coordinator. The `index` stage includes file reads, parsing, extraction, classification and normalization. The `analysis` line separates the parser and language adapter from normalization. WL vector creation includes cache access and corpus weighting. Candidate search includes both searches when the encoder is enabled.
 
-During measurement, progress shows completed pairs. The final breakdown groups pairs by kind and the larger tree's node count. `worker` sums elapsed time across comparisons and can exceed wall time with multiple workers. `indexing` measures APTED setup, `apted` measures distance computation, `mapping` measures edit recovery and `assignment` measures the class assignment solver.
+During measurement, progress shows completed pairs. The final breakdown groups pairs by kind and the larger tree's node count. `worker` sums elapsed time across comparisons and can exceed wall time with multiple workers. `indexing` measures input preparation in the worker, `apted` measures distance computation, `mapping` measures edit recovery and `assignment` measures the class assignment solver. With Rust, scan encoding runs in the coordinator. The worker's `apted` time includes native tree construction and converting the result back to Python.
 
 Two fields overlap other timings: `of_which_repeated` is the part of `apted` spent recomputing matched member distances for explanations, and `matrix_inclusive` includes the distance calls used to build the class matrix. The slowest pair includes both source locations and sizes. On macOS and Linux, peak RSS is the largest observed high-water mark for a single measuring process. It does not measure total memory across workers or swap usage.
 

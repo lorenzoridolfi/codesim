@@ -7,6 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import linear_sum_assignment
 
+from codesim.native import Engine
 from codesim.ted import (
     Difference,
     EditTimings,
@@ -54,7 +55,7 @@ def _parts(unit: Unit) -> list[Part]:
 
 
 def _matrix(
-    left: list[Part], right: list[Part], weight: float, timings: EditTimings | None
+    left: list[Part], right: list[Part], weight: float, timings: EditTimings | None, engine: Engine
 ) -> NDArray[np.float64]:
     """Give each member a separate insertion or deletion slot.
 
@@ -63,6 +64,7 @@ def _matrix(
         right: Parts of the target class.
         weight: Local spelling weight.
         timings: Optional counters for member comparisons.
+        engine: Shared distance backend for all matrix entries.
 
     Returns:
         Square assignment matrix with forbidden matches set to infinity.
@@ -74,7 +76,9 @@ def _matrix(
     for i, a in enumerate(left):
         costs[i, n + i] = a.size
         for j, b in enumerate(right):
-            costs[i, j] = edit(a.root, b.root, weight, mapping=False, timings=timings)[0]
+            costs[i, j] = edit(
+                a.root, b.root, weight, mapping=False, timings=timings, engine=engine
+            )[0]
     for j, member in enumerate(right):
         costs[m + j, j] = member.size
     if timings:
@@ -104,7 +108,8 @@ def _unmatched(result: Measurement, part: Part, other: Unit, deleted: bool) -> N
 
 
 def _explain_match(
-    result: Measurement, x: Part, y: Part, cost: float, weight: float, timings: EditTimings | None
+    result: Measurement, x: Part, y: Part, cost: float, weight: float,
+    timings: EditTimings | None, engine: Engine,
 ) -> None:
     """Recover edits only for the correspondences chosen by the assignment.
 
@@ -115,10 +120,11 @@ def _explain_match(
         cost: Raw cost from the assignment matrix.
         weight: Local spelling weight.
         timings: Optional counters including edits recomputed for the explanation.
+        engine: Backend used to compute the assignment costs.
     """
     if cost:
         previous = timings.apted if timings else 0.0
-        mapping = edit(x.root, y.root, weight, timings=timings)[1]
+        mapping = edit(x.root, y.root, weight, timings=timings, engine=engine)[1]
         if timings:
             timings.repeated += timings.apted - previous
             timings.repeats += 1
@@ -129,7 +135,7 @@ def _explain_match(
 
 def compare(
     a: Unit, b: Unit, weight: float, threshold: float = 1.0,
-    timings: EditTimings | None = None,
+    timings: EditTimings | None = None, engine: Engine | None = None,
 ) -> Measurement:
     """Measure compatible units and recover the selected matches.
 
@@ -139,14 +145,16 @@ def compare(
         weight: Spelling weight used for every member combination.
         threshold: Maximum distance needing an explanation.
         timings: Optional counters for distance, mapping and assignment.
+        engine: Distance backend shared by all parts of this comparison.
 
     Returns:
         Normalized distance, edit operations and reportable member matches.
     """
     if a.kind != "class":
-        return measure(a, b, weight, threshold, timings)
+        return measure(a, b, weight, threshold, timings, engine)
+    backend = engine if engine is not None else Engine()
     left, right = _parts(a), _parts(b)
-    costs = _matrix(left, right, weight, timings)
+    costs = _matrix(left, right, weight, timings, backend)
     start = perf_counter()
     rows, cols = linear_sum_assignment(costs)
     if timings:
@@ -157,7 +165,7 @@ def compare(
         return result
     for i, j in zip(rows, cols, strict=True):
         if i < len(left) and j < len(right):
-            _explain_match(result, left[i], right[j], float(costs[i, j]), weight, timings)
+            _explain_match(result, left[i], right[j], float(costs[i, j]), weight, timings, backend)
         elif i < len(left):
             _unmatched(result, left[i], b, True)
         elif j < len(right):

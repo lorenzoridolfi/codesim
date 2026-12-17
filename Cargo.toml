@@ -1,0 +1,15 @@
+[package]
+name = "codesim"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
+build = "rust/build.rs"
+
+[lib]
+name = "_ted"
+path = "rust/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+apted = "0.1.1"
+pyo3 = "0.30.1"

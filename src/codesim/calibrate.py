@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from codesim.classes import compare
+from codesim.native import Engine
 from codesim.normalize import analyze
 from codesim.units import Unit
 
@@ -149,13 +150,14 @@ def _ratio(hits: int, total: int) -> str:
     return f"{hits / total:.6f}" if total else "undefined"
 
 
-def calibrate(report: Path, labels: Path, limit: int) -> None:
+def calibrate(report: Path, labels: Path, limit: int, engine: Engine) -> None:
     """Print precision, recall and the first eligible maximum-recall setting.
 
     Args:
         report: JSON report relative to the original scan directory.
         labels: JSON Lines file with judgments for reported pairs.
         limit: Maximum normalized node count per measured unit.
+        engine: Distance backend shared across the grid.
     """
     judgments = _judgments(report, labels, limit)
     positives = sum(same for _, _, same in judgments)
@@ -164,7 +166,7 @@ def calibrate(report: Path, labels: Path, limit: int) -> None:
     print("name_weight threshold precision recall")
     for weight in (0.0, 0.25, 0.5, 0.75, 1.0):
         distances = [
-            (compare(a, b, weight).distance, same) for a, b, same in judgments
+            (compare(a, b, weight, engine=engine).distance, same) for a, b, same in judgments
         ]
         for step in range(1, 11):
             threshold = step / 20

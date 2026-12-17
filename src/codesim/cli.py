@@ -15,6 +15,7 @@ from codesim.candidates import Candidate, Dense, select
 from codesim.classes import compare
 from codesim.config import Settings, UniXcoder, load, show
 from codesim.discover import discover
+from codesim.native import Engine
 from codesim.normalize import AnalysisTimings, analyze
 from codesim.report import Report, publish
 from codesim.ted import EditTimings, Measurement
@@ -115,7 +116,7 @@ type PairResult = tuple[Measurement, EditTimings | None]
 
 
 def _measure(
-    pair: Candidate, weight: float, threshold: float, limit: int, profile: bool
+    pair: Candidate, weight: float, threshold: float, limit: int, profile: bool, engine: Engine
 ) -> PairResult:
     """Measure one candidate and prepare its explanation for publication.
 
@@ -125,13 +126,14 @@ def _measure(
         threshold: Maximum distance needing an explanation.
         limit: Maximum number of edit groups to return.
         profile: Measure worker times and peak memory.
+        engine: Selected backend carrying this pair's input trees.
 
     Returns:
         Measurement ready to publish and the optional worker breakdown.
     """
     timings = EditTimings() if profile else None
     start = perf_counter() if profile else 0.0
-    result = compare(pair.a, pair.b, weight, threshold, timings).for_report(limit)
+    result = compare(pair.a, pair.b, weight, threshold, timings, engine).for_report(limit)
     if timings:
         timings.seconds = perf_counter() - start
         if sys.platform in {"darwin", "linux"}:
@@ -273,13 +275,14 @@ def _worker_count(jobs: int, count: int) -> int:
 
 
 def _measure_scan(
-    pairs: list[Candidate], settings: Settings
+    pairs: list[Candidate], settings: Settings, engine: Engine
 ) -> Iterator[tuple[Candidate, PairResult]]:
     """Keep at most one running and one queued comparison per worker.
 
     Args:
         pairs: Size-eligible scan candidates, scheduled largest first.
         settings: Process count, costs and publication limits.
+        engine: Backend sharing a single dictionary across the scan.
 
     Yields:
         Each completed candidate with its measurement and optional timings.
@@ -301,7 +304,7 @@ def _measure_scan(
                 pair = pairs.pop()
                 future = pool.submit(
                     _measure, pair, settings.name_weight, settings.threshold,
-                    settings.output.max_differences, settings.profile,
+                    settings.output.max_differences, settings.profile, engine.pair(pair.a, pair.b),
                 )
                 pending[future] = pair
             done, _ = wait(pending, timeout=5 if settings.profile else None, return_when=FIRST_COMPLETED)
@@ -314,7 +317,7 @@ def _measure_scan(
 
 
 def _evaluate(
-    pairs: list[Candidate], settings: Settings, direct: bool, report: Report
+    pairs: list[Candidate], settings: Settings, direct: bool, report: Report, engine: Engine
 ) -> None:
     """Separate oversized units before scheduling eligible pairs.
 
@@ -323,6 +326,7 @@ def _evaluate(
         settings: Size limits and measurement parameters.
         direct: Keep an explicit pair even above the threshold.
         report: Accumulator for measurements, omissions and counts.
+        engine: Distance backend selected before indexing.
     """
     report.stats.candidate_pairs = len(pairs)
     tasks = []
@@ -336,14 +340,14 @@ def _evaluate(
         return
     if direct:
         result, timings = _measure(
-            tasks[0], settings.name_weight, 1.0, settings.output.max_differences, settings.profile
+            tasks[0], settings.name_weight, 1.0, settings.output.max_differences, settings.profile, engine
         )
         if timings:
             _profile_pairs([(tasks[0], timings)])
         report.pairs.append((tasks[0], result))
         return
     records = []
-    for candidate, (measurement, timings) in _measure_scan(tasks, settings):
+    for candidate, (measurement, timings) in _measure_scan(tasks, settings, engine):
         if timings:
             records.append((candidate, timings))
         if measurement.distance <= settings.threshold:
@@ -422,6 +426,7 @@ def _run(args: list[str], direct: bool, settings: Settings) -> Report:
         Ordered report with elapsed time and analysis counts.
     """
     start = perf_counter()
+    engine = Engine(settings.ted.engine)
     report = Report()
     root = Path.cwd() if direct else Path(args[0]).resolve()
     ranges = {} if direct else _changed(settings.changed, root)
@@ -436,7 +441,7 @@ def _run(args: list[str], direct: bool, settings: Settings) -> Report:
     report.stats.units = len(units)
     pairs = _candidates(units, root, direct, settings)
     measure_start = perf_counter()
-    _evaluate(pairs, settings, direct, report)
+    _evaluate(pairs, settings, direct, report, engine)
     _stage(settings.profile, "measurement", measure_start,
            f"measured={report.stats.measured_pairs} oversized={len(report.not_measured)}")
     group_start = perf_counter()
@@ -480,7 +485,7 @@ def main() -> int:
             print(show(settings, sources), end="")
             return 0
         if command == "calibrate":
-            calibrate(Path(args[0]), Path(args[1]), settings.max_nodes)
+            calibrate(Path(args[0]), Path(args[1]), settings.max_nodes, Engine(settings.ted.engine))
             return 0
         _stage(settings.profile, "configuration", start)
         report = _run(args, command == "compare", settings)

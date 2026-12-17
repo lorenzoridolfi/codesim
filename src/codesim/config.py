@@ -14,6 +14,17 @@ from yaml import YAMLError
 
 
 @dataclass
+class TED:
+    """Select the tree edit distance implementation.
+
+    Attributes:
+        engine: Native Rust engine or the Python reference implementation.
+    """
+
+    engine: str
+
+
+@dataclass
 class WL:
     """Configure Weisfeiler–Lehman features.
 
@@ -84,6 +95,7 @@ class Settings:
         kind: Indexed category or all.
         min_nodes: Minimum tree size for indexing.
         max_nodes: Maximum tree size for exact measurement.
+        ted: Tree edit distance engine.
         wl: Structural vector parameters.
         candidates: Neighbor selection limits.
         embedding: Selected encoder configuration.
@@ -100,6 +112,7 @@ class Settings:
     kind: str
     min_nodes: int
     max_nodes: int
+    ted: TED
     wl: WL
     candidates: Candidates
     embedding: NoEmbedding
@@ -122,6 +135,7 @@ class Settings:
             "kind": self.kind in {"all", "function", "method", "class"},
             "min_nodes": self.min_nodes >= 0,
             "max_nodes": self.max_nodes >= 0,
+            "ted.engine": self.ted.engine in {"rust", "python"},
             "wl.iterations": self.wl.iterations >= 0,
             "wl.dimensions_log2": 0 <= self.wl.dimensions_log2 < 63,
             "candidates.top_k": self.candidates.top_k >= 0,

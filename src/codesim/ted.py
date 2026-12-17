@@ -5,6 +5,7 @@ from time import perf_counter
 
 from apted import APTED
 
+from codesim import native
 from codesim.costs import Costs
 from codesim.units import Lines, Node, Unit
 
@@ -17,7 +18,7 @@ class EditTimings:
 
     Attributes:
         seconds: Elapsed time for the whole pair, including explanations.
-        indexing: Seconds spent constructing APTED's tree indexes.
+        indexing: Seconds spent preparing the worker's inputs for APTED.
         apted: Seconds spent computing raw distances.
         calls: Number of raw distance computations.
         mapping: Seconds spent recovering edit mappings.
@@ -41,11 +42,26 @@ class EditTimings:
     repeats: int = 0
     peak_mib: float | None = None
 
+    def record(self, start: float, indexed: float, mapping_seconds: float | None) -> None:
+        """Separate input preparation, distance computation and edit recovery.
+
+        Args:
+            start: Clock reading before input preparation.
+            indexed: Clock reading before computing the distance.
+            mapping_seconds: Time spent recovering edits, or None if skipped.
+        """
+        self.indexing += indexed - start
+        self.apted += perf_counter() - indexed - (mapping_seconds or 0.0)
+        self.calls += 1
+        if mapping_seconds is not None:
+            self.mapping += mapping_seconds
+            self.mappings += 1
+
 
 def edit(
     a: Node, b: Node, weight: float, *, mapping: bool = True,
     size: int = 1, threshold: float = float("inf"),
-    timings: EditTimings | None = None,
+    timings: EditTimings | None = None, engine: native.Engine | None = None,
 ) -> tuple[float, Mapping]:
     """Calculate the cost of transforming A into B.
 
@@ -57,24 +73,32 @@ def edit(
         size: Combined node count for normalization, or one for a raw cost.
         threshold: Skip mapping for a result above this inclusive limit.
         timings: Optional counters shared by all edits for this pair.
+        engine: Selected backend and its prepared inputs. Defaults to Rust.
 
     Returns:
         Cost and node pairs with None on the missing side.
+
+    Raises:
+        ValueError: The selected engine cannot load or compute the requested cost.
     """
-    start = perf_counter() if timings else 0.0
-    engine = APTED(a, b, Costs(weight))
-    indexed = perf_counter() if timings else 0.0
-    distance = engine.compute_edit_distance() / size
-    computed = perf_counter() if timings else 0.0
-    recover = mapping and distance <= threshold
-    operations = engine.compute_edit_mapping() if recover else []
+    backend = engine if engine is not None else native.Engine()
+    start = perf_counter()
+    if backend.name == "python":
+        reference = APTED(a, b, Costs(weight))
+        indexed = perf_counter()
+        distance = reference.compute_edit_distance() / size
+        operations: Mapping = []
+        seconds = None
+        if mapping and distance <= threshold:
+            before_mapping = perf_counter()
+            operations = reference.compute_edit_mapping()
+            seconds = perf_counter() - before_mapping
+    else:
+        left, right = backend.tree(a), backend.tree(b)
+        indexed = perf_counter()
+        distance, operations, seconds = native.compute(left, right, weight, mapping, size, threshold)
     if timings:
-        timings.indexing += indexed - start
-        timings.apted += computed - indexed
-        timings.calls += 1
-        if recover:
-            timings.mapping += perf_counter() - computed
-            timings.mappings += 1
+        timings.record(start, indexed, seconds)
     return distance, operations
 
 
@@ -236,7 +260,7 @@ def grouped(edits: list[Difference]) -> list[Difference]:
 
 def measure(
     a: Unit, b: Unit, weight: float, threshold: float = 1.0,
-    timings: EditTimings | None = None,
+    timings: EditTimings | None = None, engine: native.Engine | None = None,
 ) -> Measurement:
     """Measure a whole function or method pair.
 
@@ -246,12 +270,14 @@ def measure(
         weight: Local spelling weight.
         threshold: Maximum distance needing an explanation.
         timings: Optional counters for this comparison.
+        engine: Selected distance backend and prepared inputs.
 
     Returns:
         Normalized distance, explanation and a single member match.
     """
     distance, mapping = edit(
-        a.tree, b.tree, weight, size=a.nodes + b.nodes, threshold=threshold, timings=timings
+        a.tree, b.tree, weight, size=a.nodes + b.nodes, threshold=threshold,
+        timings=timings, engine=engine,
     )
     return Measurement(
         distance, differences(a.tree, b.tree, mapping, weight) if mapping and distance else [],

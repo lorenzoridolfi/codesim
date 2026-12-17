@@ -8,3 +8,9 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Rust and maturin build outputs
+/target/
+/tmp/cargo-target/
+/src/codesim/_ted*.so
+/src/codesim/_ted*.pyd

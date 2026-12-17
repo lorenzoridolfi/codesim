@@ -101,3 +101,13 @@ def test_protected_cache() -> None:
     """Reject a cache destination inside the project."""
     error = run("scan", "readonly", "cache_dir=readonly/cache", status=2)
     assert "cache_dir inside protected directory" in error
+
+
+def test_explicit_reference_engine() -> None:
+    """Reject inexact scaling without silently switching to Python."""
+    args = ("compare", "renaming.py:4", "renaming.py:19", "name_weight=0.123456789")
+    error = run(*args, status=2)
+    assert "name_weight" in error and "ted.engine=python" in error
+    report = json.loads(run(*args, "ted.engine=python", "output.format=json", status=1))
+    assert report["parameters"]["ted"]["engine"] == "python"
+    assert report["pairs"][0]["distance"] > 0
