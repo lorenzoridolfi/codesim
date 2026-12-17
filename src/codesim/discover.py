@@ -70,17 +70,19 @@ def _files(root: Path) -> Iterator[Path]:
             yield (base / name).relative_to(root)
 
 
-def discover(root: Path, exclude: list[str]) -> list[Path]:
-    """Filter recognized files by relative glob patterns.
+def discover(root: Path, exclude: list[str], language: str = "all") -> list[Path]:
+    """Filter recognized files by language and relative glob patterns.
 
     Args:
         root: Directory passed to scan.
         exclude: Exclusion patterns relative to the root.
+        language: Adapter name or all supported languages.
 
     Returns:
         Unique supported files in sorted order.
     """
     return sorted({
         path for path in _files(root.resolve())
-        if language_for(path) and not any(fnmatchcase(path.as_posix(), pat) for pat in exclude)
+        if (adapter := language_for(path)) and language in ("all", adapter.name)
+        and not any(fnmatchcase(path.as_posix(), pat) for pat in exclude)
     })

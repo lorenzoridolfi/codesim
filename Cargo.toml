@@ -2,7 +2,7 @@
 name = "codesim"
 version = "1.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.98"
 license = "MIT"
 build = "rust/build.rs"
 
@@ -13,4 +13,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 apted = "0.1.1"
+oxc_allocator = "0.163.0"
+oxc_ast = "0.163.0"
+oxc_parser = "0.163.0"
+oxc_semantic = "0.163.0"
+oxc_span = "0.163.0"
 pyo3 = "0.30.1"

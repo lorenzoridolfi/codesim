@@ -1,7 +1,25 @@
-"""Native operations on postorder kind, value, spelling and parent columns."""
+"""Native Oxc parsing and tree edit operations."""
 
 type Columns = tuple[list[int], list[int], list[int], list[int]]
 type Mapping = list[tuple[int | None, int | None]]
+type Span = tuple[int, int]
+type SyntaxRow = tuple[int, str, Span, int | None, str]
+
+def parse_ecmascript(
+    source: str, extension: str
+) -> tuple[list[SyntaxRow], list[Span], int | None]:
+    """Parse source and resolve lexical bindings using Oxc.
+
+    Args:
+        source: Original UTF-8 text.
+        extension: Source extension without the leading period.
+
+    Returns:
+        Parent, kind, span, binding and modifier rows, erased spans and first invalid line.
+
+    Raises:
+        ValueError: Unsupported extension.
+    """
 
 def distance(a: Columns, b: Columns, weight: float) -> float:
     """Compute the raw cost without recovering an edit mapping.

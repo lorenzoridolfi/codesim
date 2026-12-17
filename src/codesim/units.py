@@ -8,7 +8,8 @@ from typing import Literal
 
 type Kind = Literal["function", "method", "class"]
 type Lines = tuple[int, int]
-type Key = tuple[str, int, str]
+type Span = tuple[int, int]
+type Key = tuple[str, int, int, str]
 type Role = Literal[
     "plain", "drop", "declaration", "local", "external", "str", "num", "bool", "none", "fstr"
 ]
@@ -25,14 +26,18 @@ class Syntax:
         role: Classification that determines how to normalize this node.
         children: Child fragments in source order.
         call: Full call target containing this occurrence, when applicable.
+        binding: Declaration offset for a scoped local, or None to use spelling.
+        shorthand: Whether replacing this local must retain its property key.
     """
 
     kind: str
     lines: Lines
-    span: tuple[int, int]
+    span: Span
     role: Role
     children: tuple[Syntax, ...]
     call: str = ""
+    binding: int | None = None
+    shorthand: bool = False
 
 
 @dataclass(slots=True)
@@ -43,15 +48,19 @@ class Definition:
         kind: Category used to select comparable definitions.
         name: Qualified name in the module.
         start: Declaration line after any decorators.
-        ancestors: Enclosing declaration lines, outermost first.
+        ancestors: Enclosing byte spans, outermost first.
         root: Classified syntax tree including decorators.
+        offset: Byte offset of the declaration on its public start line.
+        field: Whether this method initializes a field in source order.
     """
 
     kind: Kind
     name: str
     start: int
-    ancestors: tuple[int, ...]
+    ancestors: tuple[Span, ...]
     root: Syntax
+    offset: int
+    field: bool = False
 
 
 @dataclass(slots=True)
@@ -113,7 +122,11 @@ class Unit:
         tree: Complete normalized tree.
         nodes: Tree size including its root.
         text: Source text prepared for tokenization.
-        ancestors: Starting lines of enclosing definitions.
+        family: Search corpus shared by compatible languages.
+        span: Original half-open byte range.
+        column: One-based Unicode column of the declaration.
+        ancestors: Byte spans of enclosing definitions.
+        show_column: Whether the start line alone fails to identify the unit.
         members: Direct methods with independent placeholder numbering.
         body: Class tree with the direct methods removed.
         truncated: Whether tokenization discarded any input.
@@ -127,20 +140,30 @@ class Unit:
     tree: Node
     nodes: int
     text: str
-    ancestors: tuple[int, ...] = ()
+    family: str
+    span: Span
+    column: int
+    ancestors: tuple[Span, ...] = ()
+    show_column: bool = False
     members: tuple[Unit, ...] = ()
     body: Node | None = None
     truncated: bool = False
 
     @property
     def key(self) -> Key:
-        """Sort key ordered by path, numeric line and qualified name."""
-        return self.file, self.start, self.name
+        """Sort by path, source position and qualified name."""
+        return self.file, self.start, self.column, self.name
+
+    @property
+    def location(self) -> str:
+        """Return a position suitable for direct comparison."""
+        suffix = f":{self.column}" if self.show_column else ""
+        return f"{self.file}:{self.start}{suffix}"
 
     @property
     def reference(self) -> str:
         """Serialized identity for group and member references."""
-        return f"{self.file}:{self.start}:{self.name}"
+        return f"{self.location}:{self.name}"
 
     def compatible(self, other: Unit) -> bool:
         """Check whether a pair can be measured.
@@ -151,7 +174,30 @@ class Unit:
         Returns:
             True for compatible categories without an ancestor relationship.
         """
+        if self.family != other.family:
+            return False
         return (self.kind == "class") == (other.kind == "class") and (
             self.file != other.file
-            or (self.start not in other.ancestors and other.start not in self.ancestors)
+            or (self.span not in other.ancestors and other.span not in self.ancestors)
         )
+
+
+def unique(matches: list[Unit], position: str) -> Unit:
+    """Require one definition after applying a location's selection rules.
+
+    Args:
+        matches: Definitions eligible at this position.
+        position: Original location for diagnostics.
+
+    Returns:
+        The only matching definition.
+
+    Raises:
+        ValueError: The position is missing or ambiguous.
+    """
+    if not matches:
+        raise ValueError(f"No definition at {position}")
+    if len(matches) > 1:
+        options = ", ".join(f"{u.file}:{u.start}:{u.column} {u.name}" for u in matches)
+        raise ValueError(f"Ambiguous location {position}: {options}")
+    return matches[0]

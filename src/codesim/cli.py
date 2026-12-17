@@ -19,7 +19,7 @@ from codesim.native import Engine
 from codesim.normalize import AnalysisTimings, analyze
 from codesim.report import Report, publish
 from codesim.ted import EditTimings, Measurement
-from codesim.units import Unit
+from codesim.units import Unit, unique
 from codesim.wl import vectors
 
 if sys.platform in {"darwin", "linux"}:
@@ -55,7 +55,7 @@ def _scan(
         Eligible units in identity order.
     """
     start = perf_counter()
-    paths = discover(root, settings.exclude)
+    paths = discover(root, settings.exclude, settings.language)
     _stage(settings.profile, "discovery", start, f"files={len(paths)}")
     start = perf_counter()
     report.stats.files = len(paths)
@@ -74,10 +74,78 @@ def _scan(
     return index
 
 
+def _position(arg: str) -> tuple[Path, int, int | None]:
+    """Parse numeric suffixes from the right, retaining colons in paths.
+
+    Args:
+        arg: FILE:LINE or FILE:LINE:COLUMN.
+
+    Returns:
+        Relative path, one-based line and optional character column.
+
+    Raises:
+        ValueError: The path or coordinates are invalid.
+    """
+    name, _, number = arg.rpartition(":")
+    prefix, _, line = name.rpartition(":")
+    column = None
+    if prefix and line.isdecimal() and number.isdecimal():
+        name, number, column = prefix, line, int(number)
+    if not name or not number.isdecimal() or int(number) < 1 or column == 0:
+        raise ValueError(f"Expected FILE:LINE or FILE:LINE:COLUMN: {arg}")
+    return Path(os.path.relpath(Path(name).resolve())), int(number), column
+
+
+def _offset(source: bytes, line: int, column: int) -> int:
+    """Translate a public position into the parser's byte coordinates.
+
+    Args:
+        source: Original UTF-8 file.
+        line: One-based line.
+        column: One-based Unicode character column.
+
+    Returns:
+        Byte offset of the requested character.
+
+    Raises:
+        ValueError: The position is outside the source.
+    """
+    rows = source.split(b"\n", line)
+    if line > len(rows):
+        raise ValueError(f"Invalid line: {line}")
+    text = rows[line - 1].removesuffix(b"\r").decode()
+    if column > len(text):
+        raise ValueError(f"Invalid column: {line}:{column}")
+    return sum(len(row) + 1 for row in rows[:line - 1]) + len(text[:column - 1].encode())
+
+
+def _innermost(units: list[Unit], line: int, offset: int | None, arg: str) -> Unit:
+    """Select the only innermost definition covering a line or point.
+
+    Args:
+        units: All definitions in the file, before scan filters.
+        line: Requested source line.
+        offset: Byte position if a column was supplied.
+        arg: Original location for diagnostics.
+
+    Returns:
+        The leaf of the matching containment chain.
+
+    Raises:
+        ValueError: The selection is empty or spans multiple branches.
+    """
+    if offset is None:
+        matches = [u for u in units if u.start <= line <= u.end]
+    else:
+        matches = [u for u in units if u.span[0] <= offset < u.span[1]]
+    parents = {span for u in matches for span in u.ancestors}
+    return unique([u for u in matches if u.span not in parents], arg)
+
+
 def _targets(
     args: list[str], report: Report, timings: AnalysisTimings | None = None
 ) -> list[Unit]:
-    """Resolve each FILE:LINE to its innermost enclosing definition.
+    """Resolve each FILE:LINE[:COLUMN] to its innermost enclosing definition.
 
     Args:
         args: Two locations in display order.
@@ -90,22 +158,19 @@ def _targets(
     Raises:
         ValueError: Invalid location, syntax error or incompatible pair.
     """
-    files: dict[Path, list[Unit]] = {}
+    files: dict[Path, tuple[bytes, list[Unit]]] = {}
     targets = []
     for arg in args:
-        name, _, number = arg.rpartition(":")
-        if not name or not number.isdecimal():
-            raise ValueError(f"Expected FILE:LINE: {arg}")
-        path = Path(os.path.relpath(Path(name).resolve()))
+        path, line, column = _position(arg)
         if path not in files:
-            units, error = analyze(Path.cwd(), path, timings)
+            source = path.read_bytes()
+            units, error = analyze(Path.cwd(), path, timings, source=source)
             if error:
                 raise ValueError(f"{path}:{error}: syntax error")
-            files[path] = units
-        matches = [u for u in files[path] if u.start <= int(number) <= u.end]
-        if not matches:
-            raise ValueError(f"No definition at {arg}")
-        targets.append(max(matches, key=lambda u: len(u.ancestors)))
+            files[path] = source, units
+        source, units = files[path]
+        offset = None if column is None else _offset(source, line, column)
+        targets.append(_innermost(units, line, offset, arg))
     if not targets[0].compatible(targets[1]):
         raise ValueError(f"Incompatible or nested units: {args}")
     report.stats.files = len(files)
@@ -355,25 +420,27 @@ def _evaluate(
     _profile_pairs(records)
 
 
-def _embeddings(units: list[Unit], settings: UniXcoder, cache: Cache) -> Dense:
-    """Load the optional encoder only when its group is selected.
+def _embeddings(
+    families: dict[str, list[Unit]], settings: UniXcoder, cache: Cache
+) -> dict[str, Dense]:
+    """Load the encoder in the coordinator when its group is selected.
 
     Args:
-        units: Definitions in index order.
+        families: Nonempty corpora in index order.
         settings: Selected model and device.
         cache: External vector and model storage.
 
     Returns:
-        Embeddings aligned with the structural vectors.
+        Embeddings aligned with each family's structural vectors.
 
     Raises:
-        ImportError: The optional encoder dependencies are missing.
+        ImportError: The encoder dependencies could not be imported.
         ValueError: Model loading or inference failed.
     """
     from codesim.embed import vectors as encode
 
     try:
-        return encode(units, settings, cache)
+        return {key: encode(units, settings, cache) for key, units in families.items()}
     except (OSError, RuntimeError, TypeError, ValueError) as error:
         raise ValueError(f"embedding.model={settings.model}: {error}") from error
 
@@ -396,20 +463,26 @@ def _candidates(
         ValueError: The selected encoder is unavailable.
     """
     protected = {Path(u.file).resolve().parent for u in units} if direct else {root}
+    families: dict[str, list[Unit]] = defaultdict(list)
+    for unit in units:
+        families[unit.family].append(unit)
     with open_cache(Path(settings.cache_dir), protected) as cache:
-        learned = None
+        learned = {}
         if isinstance(settings.embedding, UniXcoder):
             start = perf_counter()
             try:
-                learned = _embeddings(units, settings.embedding, cache)
+                learned = _embeddings(families, settings.embedding, cache)
             except ImportError as error:
-                raise ValueError(f"embedding=unixcoder requires codesim[embedding]: {error}") from error
+                raise ValueError(f"Cannot load UniXcoder dependencies: {error}") from error
             _stage(settings.profile, "embedding vectors", start)
         start = perf_counter()
-        matrix = vectors(units, settings, cache)
+        matrices = {key: vectors(group, settings, cache) for key, group in families.items()}
         _stage(settings.profile, "WL vectors", start)
         start = perf_counter()
-        pairs = select(units, matrix, settings, direct, learned)
+        pairs = [
+            pair for key, group in families.items()
+            for pair in select(group, matrices[key], settings, direct, learned.get(key))
+        ]
         _stage(settings.profile, "candidate search", start, f"pairs={len(pairs)}")
         return pairs
 

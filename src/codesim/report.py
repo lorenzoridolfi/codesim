@@ -65,7 +65,7 @@ def _location(unit: Unit) -> str:
         File, lines, qualified name and any token truncation indicator.
     """
     flag = " (truncated)" if unit.truncated else ""
-    return f"{unit.file}:{unit.start}-{unit.end}  {unit.name}{flag}"
+    return f"{unit.location}-{unit.end}  {unit.name}{flag}"
 
 
 def _range(lines: Lines) -> str:
@@ -133,6 +133,7 @@ def _endpoint(unit: Unit) -> dict[str, object]:
     """
     return {
         "file": unit.file, "start": unit.start, "end": unit.end,
+        **({"column": unit.column} if unit.show_column else {}),
         "name": unit.name, "kind": unit.kind, "nodes": unit.nodes,
         "truncated": unit.truncated,
     }

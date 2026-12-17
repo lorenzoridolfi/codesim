@@ -66,3 +66,11 @@ def test_json_reproducible() -> None:
         assert data["stats"].pop("seconds") >= 0
         outputs.append(data)
     assert outputs[0] == outputs[1]
+
+
+def test_ecmascript_vectors() -> None:
+    """Equivalent typed and untyped implementations supply the same WL features."""
+    settings, _ = load([])
+    for left, right in (("pricing.js", "cart.ts"), ("card.jsx", "card.tsx")):
+        a, b = (analyze(FIXTURES / "ecmascript", Path(name))[0][0] for name in (left, right))
+        assert features(a.tree, settings) == features(b.tree, settings)

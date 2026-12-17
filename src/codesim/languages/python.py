@@ -9,7 +9,7 @@ from pathlib import Path
 import tree_sitter_python
 from tree_sitter import Language, Node, Parser
 
-from codesim.units import Definition, Kind, Parsed, Role, Syntax
+from codesim.units import Definition, Kind, Parsed, Role, Span, Syntax
 
 DEFINITIONS = {"function_definition", "class_definition"}
 COMPREHENSIONS = {
@@ -343,14 +343,14 @@ class Classifier:
         )
 
 
-def _extract(node: Node, source: bytes, prefix: str, parents: tuple[int, ...]) -> Iterator[Definition]:
+def _extract(node: Node, source: bytes, prefix: str, parents: tuple[Span, ...]) -> Iterator[Definition]:
     """Extract each definition even when it also belongs to an enclosing tree.
 
     Args:
         node: Root of the current source fragment.
         source: Original file bytes.
         prefix: Qualified name of the enclosing scope.
-        parents: Starting lines of enclosing definitions.
+        parents: Byte ranges of enclosing definitions.
 
     Yields:
         Independently classified definitions in source order.
@@ -363,8 +363,8 @@ def _extract(node: Node, source: bytes, prefix: str, parents: tuple[int, ...]) -
         start = node.start_point.row + 1
         classifier = Classifier(source)
         classifier.collect(root, Scope())
-        yield Definition(kind, qualified, start, parents, classifier.syntax(root))
-        parents = (*parents, start)
+        yield Definition(kind, qualified, start, parents, classifier.syntax(root), node.start_byte)
+        parents = (*parents, root.byte_range)
         prefix = qualified if kind == "class" else f"{qualified}.<locals>"
     for child in node.named_children:
         yield from _extract(child, source, prefix, parents)
@@ -372,6 +372,8 @@ def _extract(node: Node, source: bytes, prefix: str, parents: tuple[int, ...]) -
 
 class Python:
     """Adapt Python source and stub files to the shared unit representation."""
+
+    name = family = "python"
 
     def accepts(self, path: Path) -> bool:
         """Recognize Python files.

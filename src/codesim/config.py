@@ -70,7 +70,7 @@ class NoEmbedding:
 
 @dataclass
 class UniXcoder(NoEmbedding):
-    """Configure the optional encoder.
+    """Configure the default encoder.
 
     Attributes:
         model: Model and tokenizer identifier.
@@ -93,6 +93,7 @@ class Settings:
         name_weight: Weight given to local identifier spelling.
         threshold: Largest distance eligible for publication in a scan.
         kind: Indexed category or all.
+        language: Language to discover or all.
         min_nodes: Minimum tree size for indexing.
         max_nodes: Maximum tree size for exact measurement.
         ted: Tree edit distance engine.
@@ -110,6 +111,7 @@ class Settings:
     name_weight: float
     threshold: float
     kind: str
+    language: str
     min_nodes: int
     max_nodes: int
     ted: TED
@@ -133,6 +135,7 @@ class Settings:
             "name_weight": 0 <= self.name_weight <= 1,
             "threshold": 0 <= self.threshold <= 1,
             "kind": self.kind in {"all", "function", "method", "class"},
+            "language": self.language in {"all", "python", "javascript", "typescript"},
             "min_nodes": self.min_nodes >= 0,
             "max_nodes": self.max_nodes >= 0,
             "ted.engine": self.ted.engine in {"rust", "python"},

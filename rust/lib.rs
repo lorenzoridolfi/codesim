@@ -1,4 +1,6 @@
-//! Compute ordered tree distances over the integer labels shared by a codesim scan.
+//! Expose Oxc parsing and ordered tree distances to codesim.
+
+mod ecmascript;
 
 use std::time::Instant;
 
@@ -230,9 +232,10 @@ fn measure(
     Ok((result.cost, result.mapping, result.mapping_seconds))
 }
 
-/// Expose the native distance operations as `codesim._ted`.
+/// Expose the native operations as `codesim._ted`.
 #[pymodule]
 fn _ted(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(ecmascript::parse_ecmascript, module)?)?;
     module.add_function(wrap_pyfunction!(distance, module)?)?;
     module.add_function(wrap_pyfunction!(distance_with_mapping, module)?)?;
     module.add_function(wrap_pyfunction!(measure, module)?)?;

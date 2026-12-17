@@ -1,7 +1,7 @@
 [project]
 name = "codesim"
 version = "1.0.0"
-description = "Find and explain structural similarities in Python code."
+description = "Find and explain structural similarities in Python, JavaScript and TypeScript code."
 readme = "README.md"
 authors = [
     { name = "Lorenzo Ridolfi", email = "lorenzo@colorpixel.com.br" }
@@ -13,12 +13,11 @@ dependencies = [
     "numpy",
     "omegaconf",
     "scipy",
+    "torch",
+    "transformers>=4.40,<5",
     "tree-sitter>=0.25",
     "tree-sitter-python",
 ]
-
-[project.optional-dependencies]
-embedding = ["torch", "transformers>=4.40,<5"]
 
 [dependency-groups]
 dev = ["mypy", "pytest", "ruff", "scipy-stubs", "types-pyyaml"]

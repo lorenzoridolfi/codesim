@@ -1,11 +1,12 @@
 defaults:
-  - embedding: none
+  - embedding: unixcoder
   - _self_
   - optional codesim_local@_global_: config
 
 name_weight: 0.0
 threshold: 0.3
 kind: all
+language: all
 min_nodes: 30
 max_nodes: 3000
 ted:

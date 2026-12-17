@@ -3,6 +3,7 @@
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 from omegaconf import OmegaConf
@@ -31,7 +32,26 @@ def test_package_defaults() -> None:
     result = run_config(CONFIG)
     assert result.returncode == 0, result.stderr
     assert ".codesim/config.yaml (absent)" in result.stdout
-    assert OmegaConf.create(result.stdout).threshold == 0.3
+    config = OmegaConf.create(result.stdout)
+    assert config.threshold == 0.3
+    assert config.language == "all"
+    assert config.embedding.model == "microsoft/unixcoder-base"
+
+
+def test_language() -> None:
+    """Apply and validate the scan language at each configuration layer."""
+    work = CONFIG.parents[2] / "tmp"
+    work.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=work, prefix="language-selection-") as directory:
+        root = Path(directory)
+        local = root / ".codesim"
+        local.mkdir()
+        (local / "config.yaml").write_text("language: javascript\n")
+        assert OmegaConf.create(run_config(root).stdout).language == "javascript"
+        override = run_config(root, "language=typescript")
+        assert OmegaConf.create(override.stdout).language == "typescript"
+        invalid = run_config(root, "language=tsx")
+        assert invalid.returncode == 2 and "language" in invalid.stderr
 
 
 @pytest.mark.parametrize(("args", "value"), [((), 0.2), (("threshold=0.1",), 0.1)])
@@ -50,10 +70,13 @@ def test_precedence(args: tuple[str, ...], value: float) -> None:
 
 
 def test_local_group() -> None:
-    """Select the global embedding group from a local override."""
+    """Allow an explicit structural-only run over a project using UniXcoder."""
     result = run_config(CONFIG / "model")
     assert result.returncode == 0, result.stderr
     assert OmegaConf.create(result.stdout).embedding.model == "microsoft/unixcoder-base"
+    disabled = run_config(CONFIG / "model", "embedding=none")
+    assert disabled.returncode == 0, disabled.stderr
+    assert OmegaConf.create(disabled.stdout).embedding == {}
 
 
 @pytest.mark.parametrize(("directory", "key"), [("unknown-key", "thresholdd"), ("wrong-type", "threshold")])

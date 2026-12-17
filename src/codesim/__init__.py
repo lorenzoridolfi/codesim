@@ -1,1 +1,1 @@
-"""Compare the structure of Python functions, methods and classes."""
+"""Compare functions, methods and classes in Python, JavaScript and TypeScript."""

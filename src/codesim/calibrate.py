@@ -6,11 +6,30 @@ from pathlib import Path
 from codesim.classes import compare
 from codesim.native import Engine
 from codesim.normalize import analyze
-from codesim.units import Unit
+from codesim.units import Unit, unique
 
-type Location = tuple[str, int]
+type Location = tuple[str, int, int]
 type Pair = tuple[Location, Location]
+type Files = dict[str, dict[int, list[Unit]]]
 type Judgment = tuple[Unit, Unit, bool]
+
+
+def _coordinate(value: object, label: str) -> int:
+    """Validate one coordinate of a report endpoint.
+
+    Args:
+        value: Decoded line or column.
+        label: Source location and coordinate name for diagnostics.
+
+    Returns:
+        A one-based integer.
+
+    Raises:
+        ValueError: The value is not a positive integer.
+    """
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError(f"{label}: {value}")
+    return value
 
 
 def _location(value: object) -> Location:
@@ -20,7 +39,7 @@ def _location(value: object) -> Location:
         value: Decoded endpoint from the report or labels.
 
     Returns:
-        Relative file and one-based declaration line.
+        Relative file, declaration line and column (zero when omitted).
 
     Raises:
         TypeError: The endpoint is not an object.
@@ -28,12 +47,14 @@ def _location(value: object) -> Location:
     """
     if not isinstance(value, dict):
         raise TypeError("Expected an endpoint with file and start")
-    name, start = value.get("file"), value.get("start")
+    name = value.get("file")
     if not isinstance(name, str) or not name or Path(name).is_absolute() or ".." in Path(name).parts:
         raise ValueError(f"Expected a scan-relative file: {name}")
-    if not isinstance(start, int) or isinstance(start, bool) or start < 1:
-        raise ValueError(f"{name}: invalid start line: {start}")
-    return name, start
+    start = _coordinate(value.get("start"), f"{name}: invalid start line")
+    if "column" not in value:
+        return name, start, 0
+    column = _coordinate(value["column"], f"{name}:{start}: invalid column")
+    return name, start, column
 
 
 def _pair(value: object) -> Pair:
@@ -76,28 +97,60 @@ def _reported(path: Path) -> set[Pair]:
         raise ValueError(f"{path}: {error}") from error
 
 
-def _resolve(location: Location, files: dict[str, dict[int, Unit]]) -> Unit:
+def _resolve(location: Location, files: Files) -> Unit:
     """Parse each labeled file once in the original scan directory.
 
     Args:
-        location: Source path and declaration line.
+        location: Source path, declaration line and optional column.
         files: Units previously extracted by file and starting line.
 
     Returns:
         The exact definition referenced in the report.
 
     Raises:
-        ValueError: The file has a syntax error or the definition is missing.
+        ValueError: The file is invalid or the definition is missing or ambiguous.
     """
-    name, start = location
+    name, start, column = location
     if name not in files:
         units, error = analyze(Path.cwd(), Path(name))
         if error:
             raise ValueError(f"{name}:{error}: syntax error")
-        files[name] = {unit.start: unit for unit in units}
-    if start not in files[name]:
-        raise ValueError(f"No definition starting at {name}:{start}")
-    return files[name][start]
+        files[name] = {}
+        for unit in units:
+            files[name].setdefault(unit.start, []).append(unit)
+    matches = files[name].get(start, [])
+    position = f"{name}:{start}"
+    if column:
+        matches = [u for u in matches if u.column == column]
+        position += f":{column}"
+    return unique(matches, position)
+
+
+def _match(pair: Pair, available: set[Pair], files: Files, report: Path) -> tuple[Unit, Unit]:
+    """Resolve exact identities only for the labeled files and lines.
+
+    Args:
+        pair: Canonically ordered locations from a label.
+        available: Canonically ordered pairs from the scan.
+        files: Definitions already parsed.
+        report: Scan report path for diagnostics.
+
+    Returns:
+        Both labeled definitions when their identities match the report.
+
+    Raises:
+        ValueError: An endpoint is invalid or the report lacks the pair.
+    """
+    candidates = [
+        (a, b) for a, b in available if a[:2] == pair[0][:2] and b[:2] == pair[1][:2]
+    ]
+    if candidates:
+        left, right = (_resolve(loc, files) for loc in pair)
+        expected = sorted((left.key, right.key))
+        for a, b in candidates:
+            if sorted((_resolve(a, files).key, _resolve(b, files).key)) == expected:
+                return left, right
+    raise ValueError(f"Pair {pair} missing from {report}")
 
 
 def _judgments(report: Path, labels: Path, limit: int) -> list[Judgment]:
@@ -115,18 +168,16 @@ def _judgments(report: Path, labels: Path, limit: int) -> list[Judgment]:
         ValueError: A label is invalid, absent from the report or unmeasurable.
     """
     available = _reported(report)
-    files: dict[str, dict[int, Unit]] = {}
+    files: Files = {}
     result = []
     with labels.open(encoding="utf-8") as stream:
         for number, line in enumerate(stream, 1):
             try:
                 row = json.loads(line)
                 pair = _pair(row)
-                if pair not in available:
-                    raise ValueError(f"Pair {pair} missing from {report}")
                 if not isinstance(row.get("same"), bool):
                     raise TypeError(f"Pair {pair} requires a boolean same")
-                a, b = (_resolve(location, files) for location in pair)
+                a, b = _match(pair, available, files, report)
                 if not a.compatible(b) or max(a.nodes, b.nodes) > limit:
                     raise ValueError(f"Incompatible pair or max_nodes exceeded: {pair}")
                 result.append((a, b, row["same"]))

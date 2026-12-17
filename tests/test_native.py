@@ -11,6 +11,7 @@ from codesim import _ted
 from codesim.classes import compare
 from codesim.config import load
 from codesim.costs import Costs
+from codesim.languages.base import language_for
 from codesim.native import Columns, Engine
 from codesim.normalize import analyze
 from codesim.ted import EditTimings, Mapping, edit
@@ -60,7 +61,7 @@ def test_fixture_pairs(weight: float) -> None:
         weight: Local spelling weight for both backends.
     """
     units = [
-        unit for path in sorted(FIXTURES.rglob("*.py"))
+        unit for path in sorted(FIXTURES.rglob("*")) if language_for(path)
         for unit in analyze(FIXTURES, path.relative_to(FIXTURES))[0]
     ]
     engine = Engine()

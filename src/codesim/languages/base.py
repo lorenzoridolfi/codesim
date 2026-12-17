@@ -3,12 +3,17 @@
 from pathlib import Path
 from typing import Protocol
 
+from codesim.languages.javascript import JavaScript
 from codesim.languages.python import Python
+from codesim.languages.typescript import TypeScript
 from codesim.units import Parsed
 
 
 class Language(Protocol):
     """Extract units with resolved scopes, literal categories and positions."""
+
+    name: str
+    family: str
 
     def accepts(self, path: Path) -> bool:
         """Check whether the adapter recognizes a file.
@@ -34,7 +39,7 @@ class Language(Protocol):
         ...
 
 
-LANGUAGES: tuple[Language, ...] = (Python(),)
+LANGUAGES: tuple[Language, ...] = (Python(), JavaScript(), TypeScript())
 
 
 def language_for(path: Path) -> Language | None:
