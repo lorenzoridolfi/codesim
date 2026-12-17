@@ -14,3 +14,5 @@ wheels/
 /tmp/cargo-target/
 /src/codesim/_ted*.so
 /src/codesim/_ted*.pyd
+
+/.opencode/
