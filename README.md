@@ -109,7 +109,7 @@ Keep only the settings you want to change. They override the [built-in settings]
 
 ## Further reading
 
-The [project overview](docs/code-similarity.md) (in Portuguese) explains the design. The [original specification](docs/code-similarity-spec.md) covers the comparison rules, report format, and how to choose a distance limit using examples you've reviewed.
+The [project overview](docs/code-similarity.md) explains the design. The [original specification](docs/code-similarity-spec.md) covers the comparison rules, report format, and how to choose a distance limit using examples you've reviewed.
 
 ## License
 

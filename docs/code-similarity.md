@@ -1,79 +1,79 @@
-# Encontrar código parecido no projeto
+# Finding similar code in a project
 
-## O problema
+## The problem
 
-Um agente que implementa uma tarefa de cada vez tende a escrever código novo em vez de reaproveitar o que já existe. Com o tempo, o projeto acumula funções quase iguais, classes que só diferem num detalhe e várias versões da mesma ideia espalhadas por módulos diferentes. Cada cópia evolui sozinha: uma correção feita numa não chega às outras.
+An agent working on one task at a time tends to write new code instead of reusing what's already there. Over time, the project accumulates nearly identical functions, classes that differ in a single detail, and several versions of the same idea scattered across modules. Each copy evolves independently. A bug fix in one copy can easily miss the others.
 
-As ferramentas que temos hoje não enxergam isso. O Ruff, as regras do ast-grep e o scb-check olham padrões dentro de uma função ou blocos com estrutura idêntica. Basta uma linha a mais, um comando em outra ordem ou uma classe organizada de outro jeito para o parentesco sumir.
+Our current checks can miss these similarities. Ruff, our ast-grep rules, and scb-check look for patterns within a function or blocks with identical structures. An extra line, a statement in a different position, or a change in how a class is organized can hide the connection.
 
-O que falta é uma medida de **quão parecidos** são dois pedaços de código, que funcione mesmo quando eles não são iguais e que não dependa de como as variáveis foram chamadas.
+We need a way to measure **how similar** two pieces of code are, even when they differ in places or use different variable names.
 
-## A ideia
+## The idea
 
-Comparar a **forma** do código, não o texto. Todo código pode ser lido como uma árvore, a AST: uma função tem parâmetros e um corpo, o corpo tem comandos, um `if` tem uma condição e dois ramos, e assim por diante. Duas funções parecidas têm árvores parecidas, mesmo com nomes diferentes.
+Compare the **structure** of the code. An abstract syntax tree (AST) shows how the parts of a program fit together. A function has parameters and a body. The body contains statements. An `if` statement has a condition and branches. Two similar functions have similar trees, even when the names differ.
 
-A solução tem duas etapas, cada uma fazendo o que faz bem:
+The comparison has two stages:
 
-1. **Achar candidatos depressa.** Cada função vira um vetor de números que resume sua forma. Vetores próximos indicam funções parecidas. Isso roda no repositório inteiro em segundos.
-2. **Medir de verdade só os candidatos.** Para cada par suspeito, calcula-se a distância exata entre as duas árvores, com a APTED. Ela diz quanto as duas funções diferem e **onde**.
+1. **Find likely matches quickly.** Represent each function as a list of numbers, called a vector, that summarizes its structure. Functions with similar vectors are likely matches. This search can cover a whole repository in seconds.
+2. **Measure the distance between each pair of candidates.** An algorithm called APTED calculates the exact distance between the two trees. It tells us how much the functions differ and **where**.
 
-## Passo 1: ler o código como árvore
+## Step 1: Read the code as a tree
 
-Um parser (tree-sitter, que já lê Python e TypeScript) transforma cada arquivo em árvore. Dela saem as unidades que interessam: funções, métodos e classes. Docstrings e comentários são descartados, porque não mudam o que o código faz.
+The tree-sitter parser turns each source file into a tree. It supports both Python and TypeScript. From that tree, we extract the units we want to compare: functions, methods, and classes. We leave out comments and docstrings so that documentation changes don't affect the comparison.
 
-## Passo 2: decidir o que os nomes valem
+## Step 2: Decide how much names matter
 
-Este é o ponto central. Nem todo nome tem o mesmo peso:
+The key decision is which names to keep:
 
-- **Nomes locais** (variáveis, parâmetros, a variável do laço) são escolha de quem escreveu. Trocar `item` por `row` não muda nada. Esses nomes são substituídos por marcadores na ordem em que aparecem: o primeiro vira `v0`, o segundo `v1`, sempre do mesmo jeito. Assim, `for item in items: total += item.price` e `for row in rows: acc += row.price` ficam idênticos.
-- **Nomes externos** (funções e métodos chamados, atributos, tipos) carregam o significado. `repository.save(order)` e `cache.delete(order)` têm a mesma forma, mas fazem coisas diferentes. Esses nomes ficam.
-- **Valores literais** viram só o tipo: todo texto vira "texto", todo número vira "número".
+- **Local names** are the names the author chooses for variables, parameters, and loop variables. Consistently renaming `item` to `row` leaves the logic intact. We give each distinct local name a placeholder in the order it first appears: `v0`, `v1`, and so on. Every occurrence of the same name gets the same placeholder. That makes `for item in items: total += item.price` and `for row in rows: acc += row.price` identical.
+- **External names** tell us which functions or methods the code calls and which attributes or types it uses. We keep these names because `repository.save(order)` and `cache.delete(order)` have the same structure but do different things.
+- **Literal values** keep only their type. Every string becomes “string” and every number becomes “number.”
 
-Um botão, que vou chamar de **λ**, controla quanto os nomes locais ainda contam: com λ = 0 eles não importam, com λ = 1 importam como a estrutura. O valor certo sai da calibração descrita mais abaixo.
+A setting called **λ** controls how much the original spelling of local names counts. At λ = 0, spelling has no effect. At λ = 1, a spelling difference carries as much weight as a structural difference. The [calibration process](#calibration) below helps choose a value.
 
-## Passo 3: achar os candidatos
+## Step 3: Find candidates
 
-Cada função vira um vetor pelo método de **Weisfeiler–Lehman**. A ideia é simples: cada nó da árvore recebe um rótulo (o tipo do nó e, para os nomes externos, o nome). Esses rótulos são reescritos algumas vezes, combinando cada nó com os filhos. O vetor é a contagem desses rótulos. Duas funções com muitos pedaços de árvore em comum têm vetores parecidos.
+The **Weisfeiler–Lehman** method turns each function into a vector. Each node in the tree starts with a label that identifies its type and, for external names, its spelling. Over several rounds, the method combines each node's label with those of its children. The vector counts how often each label appears. Functions that share many parts of their trees end up with similar vectors.
 
-Com os vetores prontos, uma busca por vizinhos próximos devolve, para cada função, as mais parecidas no projeto. Um filtro barato ajuda: funções de tamanhos muito diferentes não podem estar próximas, então nem entram na comparação.
+For each function, a nearest-neighbor search finds the other functions in the project with the closest vectors. A quick size check rules out pairs whose trees differ too much in size to meet the distance threshold.
 
-Opcionalmente, uma segunda busca usa um modelo de embedding de código treinado (por exemplo, o UniXcoder, que roda localmente). Ele acha o que a forma não acha: **a mesma responsabilidade escrita de jeitos diferentes**. O preço é que esses modelos se apoiam bastante nos nomes, por isso entram como segunda rede e não como a principal.
+An optional second search uses a model trained to represent code as vectors, also called embeddings. UniXcoder, for example, runs locally. It can find cases the structural search misses, such as **two functions that do the same job in different ways**. These models rely heavily on names, so we use them to supplement the structural search.
 
-## Passo 4: medir e explicar
+## Step 4: Measure and explain the differences
 
-Para cada par candidato, a APTED calcula a **distância de edição em árvore**: o menor número de operações (inserir um nó, apagar um nó, trocar um rótulo) que transforma uma árvore na outra. A distância é dividida pelo tamanho das duas árvores e fica entre 0 (iguais) e 1 (nada em comum).
+For each candidate pair, APTED calculates the **tree edit distance**. It finds the least costly way to turn one tree into the other by inserting nodes, deleting nodes, or changing their labels. Dividing the distance by the total number of nodes in both trees gives a score between 0 (identical) and 1 (nothing in common).
 
-O mais útil é o que vem junto: a lista das operações. Ela vira uma explicação legível, por exemplo: "estas duas funções são iguais, exceto pela validação do campo `status` na linha 14 e pelo `return` final". É isso que permite a uma pessoa, ou a um revisor, decidir em segundos se o par deve virar uma função só.
+APTED also gives us the list of edits. We can turn those edits into a short explanation: “These functions are identical except for the check on the `status` field on line 14 and the final `return` statement.” That helps a reviewer quickly decide whether the two functions should become one.
 
 ### Classes
 
-Classes pedem um cuidado a mais, porque a ordem dos métodos dentro delas é arbitrária. Em vez de comparar a classe inteira como uma árvore, comparam-se os métodos dois a dois e procura-se o melhor pareamento entre os métodos das duas classes. A distância da classe é a soma dos pares, mais o que sobrou sem par. Assim, duas classes que só diferem num método aparecem como muito próximas, e o relatório mostra qual método é o diferente.
+The order of methods in a class is often arbitrary. We compare each method in one class with each method in the other, then find the pairing with the lowest total cost. The class distance accounts for both the matched pairs and any methods left unmatched. Two classes that differ in just one method score as a close match, and the report shows which method differs.
 
-## O que sai no final
+## What the report shows
 
-Uma lista ordenada dos pares mais parecidos, cada um com:
+The report lists the closest matches first. For each pair, it shows:
 
-- onde estão as duas funções ou classes;
-- a distância, de 0 a 1;
-- as diferenças entre elas, em poucas linhas.
+- where to find both functions, methods, or classes;
+- the distance between them, from 0 to 1;
+- a few lines explaining the differences.
 
-## Onde isso entra no fluxo
+## How this fits into the development workflow
 
-- **Antes de escrever código novo:** o `/implement-plan` procura funções parecidas com o que vai criar. Se já existe algo que serve, reaproveita ou estende.
-- **Depois de escrever:** os pares que envolvem código novo aparecem no relatório da implementação.
-- **No `/validate-code`:** os pares acima de um limite viram candidatos a achado, avaliados pelo critério que já usamos na skill `simplify`. Se as duas partes precisam evoluir juntas, devem virar uma só. Se seguem regras independentes, ficam separadas, com o motivo registrado.
-- **De tempos em tempos:** uma passada no projeto inteiro alimenta o `/improve-codebase-architecture` com os grupos de código parecido, para virar uma proposta de consolidação.
+- **Before writing new code:** `/implement-plan` looks for functions similar to the one it needs to create. If an existing function fits, the agent reuses or extends it.
+- **After writing code:** the implementation report lists pairs that include new code.
+- **During `/validate-code`:** pairs that meet the similarity threshold go to review under the same rule the `simplify` skill uses. If both pieces of code need to change together, combine them. If they follow independent rules, keep them separate and record why.
+- **Periodically:** a full project scan gives `/improve-codebase-architecture` groups of similar code to consider for consolidation.
 
-## Calibração
+## Calibration
 
-O λ e o limite de distância não devem ser escolhidos no chute. O jeito certo é rodar a ferramenta nos seus projetos e olhar os primeiros pares que ela aponta. Você marca quais deviam ter sido unificados e quais não, e os dois valores são ajustados até a lista bater com o seu julgamento. Bastam algumas dezenas de pares.
+Use examples from your own projects to choose λ and the distance threshold. Run the tool and review the first few dozen pairs it reports. Mark which pairs you would combine and which you would keep separate. Then adjust both settings until the results reflect your judgment.
 
-## O que a solução não faz
+## Limitations
 
-- **Não decide se deve unificar.** Ela mostra o que é parecido e em que difere. Duas funções quase iguais podem seguir regras de negócio diferentes e devem continuar separadas. A decisão continua sendo de quem revisa.
-- **Não pega toda semelhança de significado.** Mesmo com o embedding treinado, duas soluções muito diferentes para o mesmo problema podem passar.
-- **Não substitui ler o código.** Ela aponta onde olhar primeiro.
+- **The reviewer decides whether to combine code.** The tool shows similarities and differences. Two nearly identical functions may follow different business rules and need to stay separate.
+- **The search can miss equivalent solutions.** Even a trained model can overlook two very different ways of solving the same problem.
+- **You still need to read the code.** The report points you to the places worth checking first.
 
-## Próximo passo
+## Next step
 
-Um protótipo pequeno, em Python: tree-sitter para ler o código, normalização dos nomes, vetores de Weisfeiler–Lehman com busca de vizinhos e APTED nos candidatos, com λ e limite ajustáveis. Rodado só para medir no synthetic_dsl e no web-search, sem mexer nos projetos, ele mostra se os pares apontados são os casos que importam antes de qualquer integração com o opencode.
+Build a small Python prototype that parses code with tree-sitter, normalizes names, searches for nearest neighbors using Weisfeiler–Lehman vectors, and measures candidate pairs with APTED. Make λ and the distance threshold adjustable. Run the prototype on `synthetic_dsl` and `web-search` without modifying either project. Review the pairs it finds to see whether they matter before integrating the tool with OpenCode.
