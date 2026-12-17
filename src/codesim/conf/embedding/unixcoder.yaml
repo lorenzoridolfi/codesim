@@ -1,0 +1,4 @@
+model: microsoft/unixcoder-base
+batch_size: 16
+device: auto
+max_tokens: 512

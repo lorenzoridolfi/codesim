@@ -1,0 +1,24 @@
+defaults:
+  - embedding: none
+  - _self_
+  - optional codesim_local@_global_: config
+
+name_weight: 0.0
+threshold: 0.3
+kind: all
+min_nodes: 30
+max_nodes: 3000
+wl:
+  iterations: 3
+  dimensions_log2: 20
+candidates:
+  top_k: 10
+  min_cosine: 0.5
+changed: []
+exclude: []
+jobs: 0
+profile: false
+cache_dir: ${codesim_cache:}
+output:
+  format: text
+  max_differences: 10
