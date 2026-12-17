@@ -1,121 +1,245 @@
 # codesim
 
-Find structurally similar Python functions, methods and classes in a single checkout. Each measured pair includes a distance and a short list of differences with source lines. Similar structures can serve different purposes. Use the evidence to decide which pairs deserve a closer look.
+Find similar Python functions, methods, and classes, even after someone renames local variables or reorders methods. `codesim` points to the lines that differ without running or modifying your code.
 
-## Install with pipx
+[Quick start](#quick-start) · [Usage](#usage) · [Reading the results](#reading-the-results) · [Configuration](#configuration) · [Advanced usage](#advanced-usage)
 
-Building from source requires Python 3.12 or later, Rust 1.85 or later and a version of `pipx` that supports `--backend pip`. From the root of this checkout, run:
+[`Calculator.double`](tests/fixtures/readonly/definitions.py#L19-L29) and [`calculate`](tests/fixtures/readonly/definitions.py#L4-L13) both return `2 * x`. Here's what `codesim` finds when you compare them:
 
 ```sh
-CARGO_BUILD_JOBS=1 pipx install --backend pip --python python3.12 .
-codesim show-config
+codesim compare tests/fixtures/readonly/definitions.py:20 tests/fixtures/readonly/definitions.py:4
 ```
 
-`pipx` installs codesim in an isolated environment and exposes the command at `~/.local/bin/codesim` by default. If your shell cannot find it, run `pipx ensurepath` and open a new terminal. The maturin build backend compiles `codesim._ted` with Cargo and PyO3. `CARGO_BUILD_JOBS=1` limits compilation to one job at a time.
+```text
+0.0638298  tests/fixtures/readonly/definitions.py:20-29  definitions.Calculator.double
+       tests/fixtures/readonly/definitions.py:4-13  definitions.calculate
+  - lines 19 in A, 4 in B: deleted — `@staticmethod` only in A
+```
 
-After changing the Python or Rust source, rebuild from the original checkout with `CARGO_BUILD_JOBS=1 pipx reinstall --backend pip --python python3.12 codesim`.
+**Lower distances mean closer matches.** Here, removing `@staticmethod` from the method (A) gives it the same structure as the function (B).
+
+## Quick start
+
+### Install with pipx
+
+You'll need Python 3.12 or later, [Rust](https://www.rust-lang.org/tools/install) 1.85 or later, and [pipx](https://pipx.pypa.io/stable/installation/) with support for `--backend pip`. Run this from the root of the `codesim` repository:
+
+```sh
+CARGO_BUILD_JOBS=1 pipx install --backend pip --python python3.12 '.[embedding]'
+```
+
+The `[embedding]` extra installs PyTorch and Transformers for UniXcoder. To install only the structural search tools, replace `'.[embedding]'` with `.`.
+
+`pipx` puts the command in `~/.local/bin` by default. If your shell can't find `codesim`, run `pipx ensurepath` and open a new terminal.
+
+### Scan a Python project
+
+From the root of the project you want to analyze, check its [configuration](#configuration) and run a scan:
+
+```sh
+codesim show-config
+codesim scan . jobs=1
+```
+
+`show-config` tells you which searches will run. With `embedding: {}`, the scan uses structural search alone. With `model: microsoft/unixcoder-base`, it also uses UniXcoder. The first UniXcoder run downloads the model and tokenizer. Inference runs locally.
+
+`jobs=1` keeps one comparison worker active. The default `jobs=0` can use all CPU cores. To reduce memory use during encoding, lower `embedding.batch_size`.
+
+> [!NOTE]
+> Exit code **1** means `codesim` found a match at or below the threshold. See [Exit codes](#exit-codes) for CI behavior.
 
 ## Usage
 
-Run `codesim` from the project you want to analyze. Keep the cache outside both the working directory and the scanned project. For example, running `compare` from your home directory fails if it contains the default cache.
-
-To keep the machine responsive during a scan, start with `codesim scan . jobs=1`. The default `jobs=0` uses all available CPU cores for exact comparisons. Each worker needs memory for its own tree distance calculation. `jobs` does not limit the encoder's batch size.
+### Find similar definitions
 
 ```sh
 codesim scan .
 codesim scan src name_weight=0.25 threshold=0.2
-codesim compare src/pricing.py:12 src/summary.py:35
-codesim compare previous/pricing.py:12 current/pricing.py:18
-codesim compare ../project-a/pricing.py:12 ../project-b/totals.py:18
-codesim show-config threshold=0.1
-```
-
-`scan PATH` reads tracked and untracked `.py` and `.pyi` files under `PATH`, respecting Git's standard exclusions. Outside Git it skips `.git`, `.venv`, `venv`, `node_modules`, `__pycache__`, `build` and `dist`. Files with syntax errors appear in `skipped_files` with the first affected line. The scan continues.
-
-`compare FILE:LINE FILE:LINE` measures the innermost definition containing each line. Both sources must be available on disk. Direct comparison bypasses search filters, preserves the argument order and prints measured distances above the threshold too. Functions and methods can pair with each other. Classes pair only with classes. A definition cannot pair with its ancestor.
-
-Exit status `1` means at least one reported distance is at or below the threshold. `0` covers all other successful runs, including `show-config` and `calibrate`. Usage, input and configuration errors return `2`.
-
-## Configuration
-
-Hydra applies package defaults, then `.codesim/config.yaml` in the working directory if present, then overrides after the positional arguments. `show-config` prints the effective settings and their sources. Example local file:
-
-```yaml
-threshold: 0.2
-exclude: ["migrations/**"]
-```
-
-| Parameter | Default and effect |
-| --- | --- |
-| `name_weight` | `0.0` compares local placeholders. `1.0` compares original spelling. Intermediate values weight both. |
-| `threshold` | `0.3`, the maximum normalized distance published by a scan. |
-| `kind` | `all`, or restrict indexing to `function`, `method` or `class`. |
-| `min_nodes`, `max_nodes` | `30` to enter the index, `3000` to measure. Larger candidates appear in `not_measured` with cosine scores. |
-| `ted.engine` | `rust` uses the native APTED extension. Select `python` explicitly to run the reference implementation. |
-| `wl.iterations`, `wl.dimensions_log2` | `3` Weisfeiler–Lehman rounds and `20` for a vector with 2²⁰ columns. |
-| `candidates.top_k`, `candidates.min_cosine` | Up to `10` neighbors per unit per search with cosine similarity of at least `0.5`. |
-| `exclude` | `[]`, extra glob patterns relative to the scan root. |
-| `jobs` | `0` uses all CPU cores. A positive integer sets the number of worker processes for measurement. |
-| `profile` | `false`. Set to `true` to print timings and measurement progress to standard error. |
-| `output.max_differences` | `10` groups of edits per pair. |
-
-The Weisfeiler–Lehman (WL) search can miss pairs. For selected pairs, distance is the minimum tree edit cost divided by the combined node count. A function or method's declared name is metadata. External names and attributes remain significant. Static analysis treats dynamically created names as external.
-
-## Tree edit distance
-
-The default engine uses the MIT-licensed Rust crate [`apted` 0.1.1](https://docs.rs/apted/0.1.1/apted/). Each scan assigns integer IDs to labels and encodes each measured tree in postorder. Rust releases the Python interpreter lock during comparison and returns node indices for the explanation. The Python reference uses `apted` 1.0.3, verified on Python 3.12 with fractional relabeling, insertion and deletion mappings. Both engines can choose different edits when several mappings have the same minimum cost.
-
-The Rust crate stores costs in `f32`. To preserve decimal weights, codesim scales costs to integers and divides the result by the scale. For example, `name_weight=0.33` makes an insertion cost 100 and a spelling change cost 33. The reduced denominator times the combined node count must fit within 2²⁴. The final digits can differ from Python's floating-point sums. If the requested precision exceeds this limit, codesim reports an error. To run the same comparison with Python, add `ted.engine=python`. An unavailable extension or a computation error also stops the Rust run.
-
-## Finding bottlenecks
-
-Use `profile=true jobs=1` with `scan` or `compare` to see where time goes. Profiling leaves the selected pairs, distances and explanations unchanged. It does not limit memory or select a smaller sample.
-
-`wall` measures elapsed time in the coordinator. The `index` stage includes file reads, parsing, extraction, classification and normalization. The `analysis` line separates the parser and language adapter from normalization. WL vector creation includes cache access and corpus weighting. Candidate search includes both searches when the encoder is enabled.
-
-During measurement, progress shows completed pairs. The final breakdown groups pairs by kind and the larger tree's node count. `worker` sums elapsed time across comparisons and can exceed wall time with multiple workers. `indexing` measures input preparation in the worker, `apted` measures distance computation, `mapping` measures edit recovery and `assignment` measures the class assignment solver. With Rust, scan encoding runs in the coordinator. The worker's `apted` time includes native tree construction and converting the result back to Python.
-
-Two fields overlap other timings: `of_which_repeated` is the part of `apted` spent recomputing matched member distances for explanations, and `matrix_inclusive` includes the distance calls used to build the class matrix. The slowest pair includes both source locations and sizes. On macOS and Linux, peak RSS is the largest observed high-water mark for a single measuring process. It does not measure total memory across workers or swap usage.
-
-## Reports
-
-```sh
-codesim scan . 'changed=[src/orders/pricing.py,src/reports/sums.py:40-80]' output.format=json
 codesim scan src kind=class
 ```
 
-`changed` defaults to `[]`. Supply paths relative to the scan root or inclusive line ranges to keep pairs with at least one overlapping definition, including unmeasured pairs. The full codebase stays in the index. `output.format=text` lists pairs by distance and then groups connected by reported pairs. `json` also includes parameters, configuration sources, counts and elapsed time in `stats.seconds`. To keep a report, redirect standard output to a file outside the scanned project.
+`scan` lists the closest pairs first. Lower `threshold` for a shorter list. Increase `name_weight` if you want local variable names to count toward the distance.
 
-Class comparison finds a minimum-cost assignment of methods regardless of their order. The remaining class tree forms a separate member. `members` lists matched methods and distances. For an unmatched method, the missing side and distance are `null`. For function and method comparisons, the list contains the pair itself. `more_differences` counts omitted groups of edits.
+In a Git checkout, `codesim` reads tracked and untracked `.py` and `.pyi` files under the scan root, respecting Git's standard exclusions. Outside Git, it skips `.git`, `.venv`, `venv`, `node_modules`, `__pycache__`, `build`, and `dist`. If a file has a syntax error, the scan records the first affected line in `skipped_files` and continues.
 
-`cache_dir` defaults to `codesim` under the user cache directory. Keep it outside the working directory and the scanned project. The cache reuses WL features by content and parameters. Corpus weights are recalculated for each scan.
+### Review changes against the rest of the project
 
-## Optional learned search
+```sh
+codesim scan . 'changed=[src/orders/pricing.py,src/reports/sums.py:40-80]' output.format=json
+```
 
-To include the optional encoder, use `CARGO_BUILD_JOBS=1 pipx install --backend pip --python python3.12 '.[embedding]'` from the checkout root in place of the base install command. `embedding=none` is the default. Use `codesim scan . embedding=unixcoder` to add a second search, or select it locally:
+This keeps pairs where either definition overlaps `pricing.py` or lines 40 through 80 of `sums.py`. The other definition can be anywhere in the project. `changed` filters the report after measurement, so the index and measurement counts still cover the full scan. Paths are relative to the scan root.
+
+### Compare two definitions directly
+
+```sh
+codesim compare src/pricing.py:12 src/summary.py:35
+codesim compare previous/pricing.py:12 current/pricing.py:18
+codesim compare ../project-a/pricing.py:12 ../project-b/totals.py:18
+```
+
+Each `FILE:LINE` selects the innermost definition containing that line. Both files must be on disk. You can compare two definitions in the same file, across projects, or across checkouts of different versions.
+
+`compare` preserves argument order, bypasses candidate search and `min_nodes`, and shows the distance even above `threshold`. The `max_nodes` limit still applies. You can compare functions with methods. Classes pair only with classes, and neither definition can contain the other.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | No reported pair met the threshold, or `show-config` or `calibrate` succeeded. |
+| `1` | At least one reported pair had a distance at or below the threshold. |
+| `2` | The command, input, or configuration was invalid. |
+
+## Reading the results
+
+| Score | How to read it | What it controls |
+| --- | --- | --- |
+| `wl_cosine`, `embedding_cosine` | Higher means more similar. | Which pairs the search selects for comparison. |
+| `distance` | Lower means closer. Zero means no edits under the current cost rules. | Which measured pairs a scan reports. The default cutoff is `0.3`. |
+
+The Weisfeiler–Lehman (WL) search compares syntax tree features. UniXcoder adds a second search based on code embeddings. `codesim` combines the candidates from both searches and measures each eligible pair once. A scan can miss a pair. If you already know which definitions to check, use `compare`.
+
+**Functions and methods.** `codesim` divides the minimum tree edit cost by the total number of nodes in both normalized syntax trees. By default, consistent local renames and changes to the declared function name cost nothing. External names and attributes still matter. Two definitions can have distance zero and behave differently.
+
+**Classes.** `codesim` finds the lowest-cost pairing of members regardless of method order. It compares the rest of the class body as a separate member.
+
+**Groups.** If A matches B and B matches C, all three appear together even if A and C don't match.
+
+### Save a JSON report
+
+```sh
+codesim scan . jobs=1 output.format=json > ../report.json
+```
+
+The report goes to standard output. This example saves it outside the scanned project.
+
+<details>
+<summary>JSON fields</summary>
+
+| Field | Contents |
+| --- | --- |
+| `parameters`, `config_sources` | Effective settings and their sources. |
+| `pairs` | Source ranges, scores, and line-level differences. `found_by` identifies the searches that selected each pair (`wl`, `embedding`, or both). It is empty for `compare`. |
+| `pairs[].members` | Method matches and distances for classes. An unmatched method has `null` on the missing side and for its distance. For functions and methods, this list contains the pair itself. |
+| `pairs[].more_differences` | Number of edit groups omitted from this pair's explanation. |
+| `groups` | Definitions connected by reported pairs. |
+| `not_measured` | Candidates that exceeded `max_nodes`, with their cosine scores. The `changed` filter also applies here. |
+| `skipped_files` | Files with syntax errors and the first affected line in each. |
+| `stats` | File, definition, candidate, and measurement counts, plus elapsed time in `seconds`. |
+
+</details>
+
+## Configuration
+
+**Local settings override the [package defaults](src/codesim/conf/config.yaml).** `codesim` looks for `.codesim/config.yaml` in the directory where you run the command. Running `codesim scan src` from the repository root uses the root's `.codesim/config.yaml`.
+
+Include only the settings you want to change. For example, to use UniXcoder on every scan of this project and report distances up to `0.2`:
 
 ```yaml
 defaults:
   - override embedding: unixcoder
+
+threshold: 0.2
+exclude: ["migrations/**"]
 ```
 
-The first run downloads the tokenizer and model for local inference. The default `embedding.model` is [`microsoft/unixcoder-base`](https://huggingface.co/microsoft/unixcoder-base), licensed under Apache-2.0 according to its model card. The encoder sees local placeholders and external names, with comments and docstrings removed. `embedding.batch_size` defaults to `16`. `embedding.device=auto` selects Apple `mps` when available and `cpu` otherwise. Both devices can also be selected explicitly.
-
-`embedding.max_tokens` defaults to `512`, including four special tokens. A shortened input sets `truncated` on its unit and pair. The cache stores the vector and flag by prepared content, token limit and model. `found_by` identifies which searches selected the pair (`wl`, `embedding` or both). Each candidate still goes through the same size and exact distance rules.
-
-## Optional calibration
-
-Finding similar structures requires no labels. Use calibration only if the reviewers have a consistent criterion for deciding whether two definitions should become one. From the original scan root, with the same source revision, run:
+Command-line arguments take precedence for a single invocation. With the file above, `codesim show-config` prints `threshold: 0.2` in place of the package default `0.3`. To try `0.1` without editing the file:
 
 ```sh
-codesim scan . output.format=json > ../report.json
-codesim calibrate ../report.json ../labels.jsonl
+codesim show-config threshold=0.1
+codesim scan . threshold=0.1 jobs=1
 ```
 
-For each reviewed pair, copy `file` and `start` from the JSON endpoints. Add `same: true` for a pair that should become one unit or `false` for a pair that should remain separate. Use one JSON object per line, for example:
+<details>
+<summary>Settings and package defaults</summary>
+
+| Setting | Package default | Effect |
+| --- | --- | --- |
+| `threshold` | `0.3` | Maximum distance to report in a scan. |
+| `name_weight` | `0.0` | Compare local names by placeholder at `0`, by spelling at `1`, or weight both in between. |
+| `kind` | `all` | Restrict the index to `function`, `method`, or `class`. |
+| `min_nodes` | `30` | Minimum normalized tree size for indexing. |
+| `max_nodes` | `3000` | Maximum number of nodes in either definition for exact comparison. |
+| `embedding` | `none` | Set to `unixcoder` to add a second candidate search. |
+| `exclude` | `[]` | Skip files matching these glob patterns relative to the scan root. |
+| `changed` | `[]` | Report only pairs touching the listed files or line ranges. |
+| `jobs` | `0` | Use available CPU cores, or set a positive worker count. |
+| `output.format` | `text` | Choose `text` or `json`. |
+| `output.max_differences` | `10` | Limit the number of edit groups shown **per pair**. |
+
+</details>
+
+## Advanced usage
+
+<details>
+<summary>Search settings, UniXcoder, and the cache</summary>
+
+Each search keeps up to `candidates.top_k=10` neighbors per definition with cosine similarity of at least `candidates.min_cosine=0.5`. WL uses `wl.iterations=3` rounds and `wl.dimensions_log2=20` for a sparse vector with 2²⁰ columns.
+
+UniXcoder sees local placeholders and external names, with comments and docstrings removed. The [model card](https://huggingface.co/microsoft/unixcoder-base) lists the Apache-2.0 license.
+
+| [Encoder setting](src/codesim/conf/embedding/unixcoder.yaml) | Default | Effect |
+| --- | --- | --- |
+| `embedding.model` | `microsoft/unixcoder-base` | Select the model and tokenizer. |
+| `embedding.device` | `auto` | Use Apple `mps` when available, otherwise `cpu`. You can select either device explicitly. |
+| `embedding.batch_size` | `16` | Set how many definitions the encoder processes at once. |
+| `embedding.max_tokens` | `512` | Limit input length, including four special tokens. |
+
+When the encoder shortens an input, `truncated` is true for that definition and its pair. The exact comparison still uses the full syntax trees.
+
+`cache_dir` defaults to `codesim` under your user cache directory. Keep it outside the working directory and the scanned project. For example, running `compare` from your home directory fails if it contains the cache. The cache reuses WL features and embeddings for unchanged inputs. Each scan recalculates WL weights for the current set of definitions.
+
+</details>
+
+<details>
+<summary>Tree edit distance engines and numerical precision</summary>
+
+`ted.engine=rust` uses the MIT-licensed [`apted` 0.1.1](https://docs.rs/apted/0.1.1/apted/) crate for exact distance and edit recovery. Python assigns integer IDs to labels and encodes each tree in postorder. Rust releases the Python interpreter lock during comparison and returns node indices for the explanation.
+
+The crate stores costs in `f32`. To preserve decimal weights, `codesim` scales costs to integers and divides the result by the scale. For example, with `name_weight=0.33`, an insertion costs 100 and a spelling change costs 33. The reduced denominator times the combined node count must fit within 2²⁴.
+
+If the precision limit is exceeded, the extension is unavailable, or the computation fails, `codesim` stops with an error. Set `ted.engine=python` to use the reference implementation, `apted` 1.0.3. Its fractional costs and edit mappings were verified on Python 3.12. The engines can differ in the last decimal places or choose different edits when several mappings have the same minimum cost.
+
+</details>
+
+<details>
+<summary>Profile a scan or comparison</summary>
+
+Add `profile=true jobs=1` to `scan` or `compare` to print progress and timings to standard error. Profiling is off by default. It keeps the same workload, so use a smaller directory if you want a shorter run.
+
+| Field | What it measures |
+| --- | --- |
+| `wall` | Elapsed time in the coordinating process. |
+| `index` | Reading files, parsing, extracting definitions, classifying names, and normalizing trees. `analysis` breaks out parsing and normalization. |
+| `worker` | Time summed across comparisons. With multiple workers it can exceed wall time. |
+| `indexing` | Input preparation in the worker. Rust input encoding happens in the coordinating process. |
+| `apted` | Distance computation, including native tree construction and result conversion for Rust. |
+| `mapping` | Recovering the edits that explain the distance. |
+| `assignment` | Finding the minimum-cost pairing of class members. |
+
+The breakdown groups pairs by kind and the larger tree's node count. Two fields overlap other timings: `of_which_repeated` counts time in `apted` spent recomputing matched member distances, and `matrix_inclusive` includes distances used to build the class matrix.
+
+The profile identifies the slowest pair. On macOS and Linux, peak RSS is the highest memory usage recorded for any single measuring process. It excludes aggregate memory and swap usage.
+
+</details>
+
+<details>
+<summary>Calibrate thresholds with labeled examples</summary>
+
+Scans require no labels. If your team has a consistent rule for deciding when to merge two definitions, you can use reviewed examples to choose a threshold. Start with a [JSON report](#save-a-json-report) from `codesim scan .`.
+
+Copy `file` and `start` from each endpoint into `../labels.jsonl`. Set `same` to `true` if the pair should become one definition or `false` if the two should remain separate. Write one JSON object per line:
 
 ```json
 {"a":{"file":"src/pricing.py","start":12},"b":{"file":"src/summary.py","start":35},"same":true}
 ```
 
-The command recomputes the labeled distances at five spelling weights from 0 to 1 and prints precision and recall for ten thresholds from 0.05 to 0.50. It prints two YAML lines for the highest recall with precision of at least 0.8, if available. Undefined metrics are ineligible. The command writes no files. These metrics describe only the labeled sample. They cannot estimate how many useful pairs the search missed.
+From the original scan root, with the same source revision, run:
+
+```sh
+codesim calibrate ../report.json ../labels.jsonl
+```
+
+The command prints precision and recall for five spelling weights from 0 to 1 and ten thresholds from 0.05 to 0.50. Among combinations with defined metrics and precision of at least 0.8, it prints the settings with the highest recall as two YAML lines. It writes no files. The metrics describe only the labeled sample and cannot estimate how many useful pairs the search missed.
+
+</details>
