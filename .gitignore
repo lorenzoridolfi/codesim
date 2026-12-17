@@ -16,3 +16,9 @@ wheels/
 /src/codesim/_ted*.pyd
 
 /.opencode/
+
+# Local reports and scratch files
+/tmp/
+
+# macOS
+.DS_Store

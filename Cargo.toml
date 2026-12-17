@@ -3,6 +3,7 @@ name = "codesim"
 version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
+license = "MIT"
 build = "rust/build.rs"
 
 [lib]

@@ -2,7 +2,7 @@
 
 Find similar Python functions, methods, and classes, even after someone renames local variables or reorders methods. `codesim` points to the lines that differ without running or modifying your code.
 
-[Quick start](#quick-start) · [Usage](#usage) · [Reading the results](#reading-the-results) · [Configuration](#configuration) · [Advanced usage](#advanced-usage)
+[Quick start](#quick-start) · [Usage](#usage) · [Reading the results](#reading-the-results) · [Configuration](#configuration) · [Advanced usage](#advanced-usage) · [Limitations](#limitations) · [Development](#development) · [License](#license-and-credits)
 
 [`Calculator.double`](tests/fixtures/readonly/definitions.py#L19-L29) and [`calculate`](tests/fixtures/readonly/definitions.py#L4-L13) both return `2 * x`. Here's what `codesim` finds when you compare them:
 
@@ -20,9 +20,22 @@ codesim compare tests/fixtures/readonly/definitions.py:20 tests/fixtures/readonl
 
 ## Quick start
 
+### Requirements
+
+`codesim` is developed and tested on **macOS with Apple Silicon**, and the commands in this README are for macOS. The code has paths for Linux and Windows (for example, the cache location), but those platforms are untested.
+
+You'll need Python 3.12 or later, [Rust](https://www.rust-lang.org/tools/install) 1.85 or later, and [pipx](https://pipx.pypa.io/stable/installation/) with support for `--backend pip`. With [Homebrew](https://brew.sh/):
+
+```sh
+brew install python@3.12 pipx
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+The second command installs Rust through [rustup](https://rustup.rs/). Open a new terminal afterwards so `cargo` is on your `PATH`.
+
 ### Install with pipx
 
-You'll need Python 3.12 or later, [Rust](https://www.rust-lang.org/tools/install) 1.85 or later, and [pipx](https://pipx.pypa.io/stable/installation/) with support for `--backend pip`. Run this from the root of the `codesim` repository:
+Run this from the root of the `codesim` repository:
 
 ```sh
 CARGO_BUILD_JOBS=1 pipx install --backend pip --python python3.12 '.[embedding]'
@@ -31,6 +44,8 @@ CARGO_BUILD_JOBS=1 pipx install --backend pip --python python3.12 '.[embedding]'
 The `[embedding]` extra installs PyTorch and Transformers for UniXcoder. To install only the structural search tools, replace `'.[embedding]'` with `.`.
 
 `pipx` puts the command in `~/.local/bin` by default. If your shell can't find `codesim`, run `pipx ensurepath` and open a new terminal.
+
+The build compiles the Rust extension `codesim._ted` with Cargo and PyO3. `CARGO_BUILD_JOBS=1` compiles one job at a time to keep the machine responsive; remove it for a faster build. After changing the source, reinstall from the same checkout with `CARGO_BUILD_JOBS=1 pipx reinstall --backend pip --python python3.12 codesim`.
 
 ### Scan a Python project
 
@@ -43,7 +58,7 @@ codesim scan . jobs=1
 
 `show-config` tells you which searches will run. With `embedding: {}`, the scan uses structural search alone. With `model: microsoft/unixcoder-base`, it also uses UniXcoder. The first UniXcoder run downloads the model and tokenizer. Inference runs locally.
 
-`jobs=1` keeps one comparison worker active. The default `jobs=0` can use all CPU cores. To reduce memory use during encoding, lower `embedding.batch_size`.
+`jobs=1` keeps one comparison worker active. The default `jobs=0` starts one worker per CPU core, and each worker needs its own memory for the distance calculation; on a large project that can make the machine unresponsive. Use `jobs=1` or `jobs=2` unless you know the project is small. To reduce memory use during encoding, lower `embedding.batch_size`.
 
 > [!NOTE]
 > Exit code **1** means `codesim` found a match at or below the threshold. See [Exit codes](#exit-codes) for CI behavior.
@@ -53,9 +68,9 @@ codesim scan . jobs=1
 ### Find similar definitions
 
 ```sh
-codesim scan .
-codesim scan src name_weight=0.25 threshold=0.2
-codesim scan src kind=class
+codesim scan . jobs=1
+codesim scan src jobs=1 name_weight=0.25 threshold=0.2
+codesim scan src jobs=1 kind=class
 ```
 
 `scan` lists the closest pairs first. Lower `threshold` for a shorter list. Increase `name_weight` if you want local variable names to count toward the distance.
@@ -65,8 +80,10 @@ In a Git checkout, `codesim` reads tracked and untracked `.py` and `.pyi` files 
 ### Review changes against the rest of the project
 
 ```sh
-codesim scan . 'changed=[src/orders/pricing.py,src/reports/sums.py:40-80]' output.format=json
+codesim scan . jobs=1 'changed=[src/orders/pricing.py,src/reports/sums.py:40-80]' output.format=json
 ```
+
+Keep the single quotes: zsh, the default shell on macOS, treats unquoted square brackets as a file pattern and stops with `no matches found`.
 
 This keeps pairs where either definition overlaps `pricing.py` or lines 40 through 80 of `sums.py`. The other definition can be anywhere in the project. `changed` filters the report after measurement, so the index and measurement counts still cover the full scan. Paths are relative to the scan root.
 
@@ -187,7 +204,7 @@ UniXcoder sees local placeholders and external names, with comments and docstrin
 
 When the encoder shortens an input, `truncated` is true for that definition and its pair. The exact comparison still uses the full syntax trees.
 
-`cache_dir` defaults to `codesim` under your user cache directory. Keep it outside the working directory and the scanned project. For example, running `compare` from your home directory fails if it contains the cache. The cache reuses WL features and embeddings for unchanged inputs. Each scan recalculates WL weights for the current set of definitions.
+`cache_dir` defaults to `codesim` under your user cache directory: `~/Library/Caches/codesim` on macOS, `$XDG_CACHE_HOME/codesim` or `~/.cache/codesim` on Linux, and `%LOCALAPPDATA%\codesim` on Windows. `codesim` refuses to run when the cache is inside the working directory or the scanned project, so it never writes into the code it analyzes. On macOS this means you can't run `codesim` from your home directory with the default cache, because `~/Library/Caches` is inside it; run it from the project directory instead. The cache reuses WL features and embeddings for unchanged inputs. Each scan recalculates WL weights for the current set of definitions.
 
 </details>
 
@@ -243,3 +260,36 @@ codesim calibrate ../report.json ../labels.jsonl
 The command prints precision and recall for five spelling weights from 0 to 1 and ten thresholds from 0.05 to 0.50. Among combinations with defined metrics and precision of at least 0.8, it prints the settings with the highest recall as two YAML lines. It writes no files. The metrics describe only the labeled sample and cannot estimate how many useful pairs the search missed.
 
 </details>
+
+## Limitations
+
+- Python only.
+- It compares structure. The same responsibility written in a different shape is missed by the structural search, and UniXcoder catches only part of those cases.
+- A scan can miss pairs. An empty result means no pair was found, not that none exists.
+- Definitions larger than `max_nodes` are not compared exactly.
+- A small distance does not mean two definitions should be merged. Merge them when they follow the same rule and must change together.
+
+## Development
+
+The project uses [uv](https://docs.astral.sh/uv/) with the [maturin](https://www.maturin.rs/) build backend. The Rust extension is in [`rust/`](rust/).
+
+```sh
+uv sync
+uv run pytest
+uv run mypy
+uv run ruff check
+```
+
+`uv sync` builds the extension and installs the package in the project environment. After changing `rust/`, rebuild it with `uv sync --reinstall-package codesim`. Design notes are in [`docs/`](docs/): an overview in Portuguese ([`code-similarity.md`](docs/code-similarity.md)) and the original specification ([`code-similarity-spec.md`](docs/code-similarity-spec.md)).
+
+## License and credits
+
+`codesim` is released under the [MIT License](LICENSE).
+
+It builds on:
+
+- APTED, by Mateusz Pawlik and Nikolaus Augsten: *Tree edit distance: Robust and memory-efficient*, Information Systems 56, 2016, and *Efficient Computation of the Tree Edit Distance*, ACM Transactions on Database Systems 40(1), 2015. Their MIT license is in [`src/codesim/APTED-LICENSE.txt`](src/codesim/APTED-LICENSE.txt).
+- The Rust port [`apted`](https://github.com/mike-weinberg/apted-rs) and the Python port [`apted`](https://github.com/JoaoFelipe/apted).
+- [tree-sitter](https://github.com/tree-sitter/tree-sitter) and [tree-sitter-python](https://github.com/tree-sitter/tree-sitter-python).
+- N. Shervashidze et al., [*Weisfeiler-Lehman Graph Kernels*](https://www.jmlr.org/papers/v12/shervashidze11a.html), Journal of Machine Learning Research 12, 2011.
+- [UniXcoder](https://huggingface.co/microsoft/unixcoder-base), [Hydra](https://hydra.cc/), [PyO3](https://pyo3.rs/) and [maturin](https://www.maturin.rs/).
