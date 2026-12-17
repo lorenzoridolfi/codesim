@@ -2,9 +2,22 @@
 
 Find structurally similar Python functions, methods and classes in a single checkout. Each measured pair includes a distance and a short list of differences with source lines. Similar structures can serve different purposes. Use the evidence to decide which pairs deserve a closer look.
 
-Building from source requires Python 3.12 or later and Rust 1.85 or later. Run `uv sync` at the project root. The maturin build backend compiles `codesim._ted` with Cargo and PyO3. Activate the environment or prefix the commands with `uv run`. To scan another checkout, use the installed `codesim` executable from that directory.
+## Install with pipx
 
-After editing Rust code, rebuild with `uv sync --reinstall-package codesim`. Include `--extra embedding` if you use the optional encoder. Set `CARGO_BUILD_JOBS=1` to compile one crate at a time.
+Building from source requires Python 3.12 or later, Rust 1.85 or later and a version of `pipx` that supports `--backend pip`. From the root of this checkout, run:
+
+```sh
+CARGO_BUILD_JOBS=1 pipx install --backend pip --python python3.12 .
+codesim show-config
+```
+
+`pipx` installs codesim in an isolated environment and exposes the command at `~/.local/bin/codesim` by default. If your shell cannot find it, run `pipx ensurepath` and open a new terminal. The maturin build backend compiles `codesim._ted` with Cargo and PyO3. `CARGO_BUILD_JOBS=1` limits compilation to one job at a time.
+
+After changing the Python or Rust source, rebuild from the original checkout with `CARGO_BUILD_JOBS=1 pipx reinstall --backend pip --python python3.12 codesim`.
+
+## Usage
+
+Run `codesim` from the project you want to analyze. Keep the cache outside both the working directory and the scanned project. For example, running `compare` from your home directory fails if it contains the default cache.
 
 To keep the machine responsive during a scan, start with `codesim scan . jobs=1`. The default `jobs=0` uses all available CPU cores for exact comparisons. Each worker needs memory for its own tree distance calculation. `jobs` does not limit the encoder's batch size.
 
@@ -79,7 +92,7 @@ Class comparison finds a minimum-cost assignment of methods regardless of their 
 
 ## Optional learned search
 
-Install `codesim[embedding]` or use `uv sync --extra embedding` from this checkout. `embedding=none` is the default. Use `codesim scan . embedding=unixcoder` to add a second search, or select it locally:
+To include the optional encoder, use `CARGO_BUILD_JOBS=1 pipx install --backend pip --python python3.12 '.[embedding]'` from the checkout root in place of the base install command. `embedding=none` is the default. Use `codesim scan . embedding=unixcoder` to add a second search, or select it locally:
 
 ```yaml
 defaults:
