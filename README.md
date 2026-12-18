@@ -6,6 +6,37 @@
 
 Run `codesim scan . jobs=1` from your project directory. Each match points to both definitions and shows which lines differ. `codesim` reads your code without running or changing it.
 
+## What a Python match looks like
+
+Suppose you just wrote [`sum_rows`](tests/fixtures/renaming.py#L19-L31) to add up the charges on a statement:
+
+```python
+def sum_rows(rows: list[int]) -> int:
+    acc = 0
+    for row in rows:
+        acc += row
+    return acc
+```
+
+A [Python search](#first-run) finds [`total_price`](tests/fixtures/renaming.py#L4-L16), a function originally written to add up item prices:
+
+```python
+def total_price(items: list[int]) -> int:
+    total = 0
+    for item in items:
+        total += item
+    return total
+```
+
+Both snippets omit the docstrings. The report points to the full definitions:
+
+```text
+0  renaming.py:4-16  renaming.total_price
+       renaming.py:19-31  renaming.sum_rows
+```
+
+The first number is the **distance**. The closer it is to zero, the more alike the functions are. Here it's `0`: the local names differ, but both loops add each amount to a running total. Since both functions take amounts in cents and return their sum, you can reuse `total_price(rows)`.
+
 ## What a JavaScript and TypeScript match looks like
 
 Suppose you just wrote [`calculateTotal` in `cart.ts`](tests/fixtures/ecmascript/cart.ts):
@@ -33,7 +64,7 @@ The first two lines of the match show the distance, file locations, and names:
        pricing.js:1-3  pricing.totalPrice
 ```
 
-The closer the **distance** is to zero, the more alike the functions are. Here it's `0`: both functions use `reduce` to sum the same property. `codesim` ignores static TypeScript annotations and, by default, local variable names. Changing `product.price` to `product.cost` would show up as a difference.
+The distance is `0` here too. Both functions use `reduce` to sum the same property. `codesim` ignores static TypeScript annotations and, by default, local variable names. Changing `product.price` to `product.cost` would show up as a difference.
 
 ## Supported languages
 
@@ -83,13 +114,21 @@ By default, `codesim` looks for common structural patterns and uses [UniXcoder](
 
 The first time `scan` or `compare` needs the model, it downloads `microsoft/unixcoder-base` from Hugging Face. UniXcoder runs locally. Your source code stays on your computer.
 
-To reproduce the opening example, run this from the `codesim` repository. The functions are short, so `min_nodes=1` lowers the minimum size from 30 syntax tree nodes to 1. The `changed` filter shows matches involving `cart.ts`:
+To reproduce either example, run the corresponding command from the `codesim` repository. The functions are short, so `min_nodes=1` lowers the minimum size from 30 syntax tree nodes to 1.
+
+**Python:** Search the Python files for matches involving `sum_rows` on lines 19–31:
+
+```sh
+codesim scan tests/fixtures jobs=1 language=python min_nodes=1 'changed=[renaming.py:19-31]'
+```
+
+**JavaScript and TypeScript:** Search both languages for matches involving `cart.ts`:
 
 ```sh
 codesim scan tests/fixtures/ecmascript jobs=1 min_nodes=1 'changed=[cart.ts]'
 ```
 
-Expect a distance of `0` and exit code `1`, which means `codesim` found a match. To try the example offline before downloading the model, append `embedding=none` to the command.
+Each command reports the example pair at distance `0` and returns exit code `1`, which means `codesim` found a match. To try either example offline before downloading the model, append `embedding=none` to the command.
 
 ## Scan your project
 
@@ -115,14 +154,6 @@ The closest matches appear first. By default, a scan reports pairs with a distan
 | Save a report for another tool | `codesim scan . jobs=1 output.format=json > ../report.json` |
 
 ### Find an existing Python function
-
-Suppose you wrote [`sum_rows`](tests/fixtures/renaming.py#L19-L31) to add up the charges on a statement. To search the Python examples for an existing implementation, run this from the `codesim` repository:
-
-```sh
-codesim scan tests/fixtures jobs=1 language=python min_nodes=1 'changed=[renaming.py:19-31]'
-```
-
-The scan finds [`total_price`](tests/fixtures/renaming.py#L4-L16) at distance `0`. Both functions take a list of amounts in cents and return the sum. You can reuse `total_price(rows)` instead of maintaining two implementations.
 
 For a function on lines 40–80 of `src/orders.py` in your own project, run:
 
