@@ -4,7 +4,9 @@
 
 `codesim` searches for similar functions, methods, and classes. It can find a Python function you wrote under a different name, locate an existing JavaScript implementation of a TypeScript function, or match a React component in TSX to its JSX counterpart.
 
-Run `codesim scan . jobs=1` from your project directory. Each match points to both definitions and shows which lines differ. `codesim` reads your code without running or changing it.
+Run `codesim scan . jobs=1` from your project directory. **Both `scan` and `compare` use UniXcoder embeddings by default.** You can omit the `embedding` option.
+
+Each match points to both definitions and shows which lines differ. `codesim` reads your code without running or changing it.
 
 ## What a Python match looks like
 
@@ -110,7 +112,7 @@ If you use a newer Python version, replace `python3.12` with its command name. T
 
 ### First run
 
-By default, `codesim` looks for common structural patterns and uses [UniXcoder](https://huggingface.co/microsoft/unixcoder-base), a model trained on code, to suggest additional pairs. It applies the same structural distance calculation to pairs from either search.
+`scan` combines structural search with [UniXcoder](https://huggingface.co/microsoft/unixcoder-base) to find additional pairs. `compare` scores the two definitions you specify. Both commands calculate the final distance from the code structure.
 
 The first time `scan` or `compare` needs the model, it downloads `microsoft/unixcoder-base` from Hugging Face. UniXcoder runs locally. Your source code stays on your computer.
 
@@ -128,7 +130,7 @@ codesim scan tests/fixtures jobs=1 language=python min_nodes=1 'changed=[renamin
 codesim scan tests/fixtures/ecmascript jobs=1 min_nodes=1 'changed=[cart.ts]'
 ```
 
-Each command reports the example pair at distance `0` and returns exit code `1`, which means `codesim` found a match. To try either example offline before downloading the model, append `embedding=none` to the command.
+Each command reports the example pair at distance `0` and returns exit code `1`, which means `codesim` found a match.
 
 ## Scan your project
 
@@ -150,7 +152,7 @@ The closest matches appear first. By default, a scan reports pairs with a distan
 | Search Python only | `codesim scan . jobs=1 language=python` |
 | Search JavaScript and JSX only | `codesim scan . jobs=1 language=javascript` |
 | Search TypeScript and TSX only | `codesim scan . jobs=1 language=typescript` |
-| Use structural search alone | `codesim scan . jobs=1 embedding=none` |
+| Turn off embeddings for this scan only | `codesim scan . jobs=1 embedding=none` |
 | Save a report for another tool | `codesim scan . jobs=1 output.format=json > ../report.json` |
 
 ### Find an existing Python function
@@ -198,13 +200,15 @@ These positions select `a` and `b` in `const a = x => x; const b = x => x + 1;`.
 
 In JSON, `wl_cosine` and `embedding_cosine` are similarity scores: **higher means more alike**. For `distance`, **lower means more alike**. Only `distance` determines whether a measured pair meets `threshold`.
 
-In the `cart.ts` and `pricing.js` example, `distance` is `0` even though `embedding_cosine` is about `0.97`. The `found_by` list is empty because you supplied the pair directly. With `embedding=none`, `embedding_cosine` is `null` and the distance stays the same.
+In the `cart.ts` and `pricing.js` example, `distance` is `0` even though `embedding_cosine` is about `0.97`. The `found_by` list is empty because you supplied the pair directly. If you turn off embeddings, `embedding_cosine` is `null` and the distance stays the same.
 
 For scripts and automated checks, `codesim` returns **1** when it finds a pair within the distance limit, **0** when it finds none, and **2** for a command, input, or configuration error.
 
 ## Project settings
 
-Run `codesim show-config` to see the active settings and where they came from. This command works before you download the model. Check `embedding.model` for the model name and `cache_dir` for the local cache. `codesim` stores the model and reuses vectors for unchanged code there. Keep the cache outside the working directory and the directory you scan.
+Run `codesim show-config` to see the active settings and where they came from. This command works before you download the model. By default, the `embedding` section shows `model: microsoft/unixcoder-base`. If you see `embedding: {}`, check `.codesim/config.yaml` in your current directory for `override embedding: none`.
+
+`cache_dir` shows where `codesim` stores the model and reuses vectors for unchanged code. Keep the cache outside the working directory and the directory you scan.
 
 To use the same options on every scan, create `.codesim/config.yaml` in the directory where you run `codesim`. This example runs one comparison at a time and shows pairs with a distance of `0.2` or less:
 
