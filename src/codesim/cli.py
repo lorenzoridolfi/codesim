@@ -6,6 +6,7 @@ import sys
 from collections import defaultdict
 from collections.abc import Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
+from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter
 
@@ -538,17 +539,32 @@ def _filter_changed(report: Report, ranges: dict[str, list[tuple[int, int]]]) ->
 
 
 def main() -> int:
-    """Run the command selected on the command line.
+    """Show help or version information, or run the selected command.
 
     Returns:
         One for an eligible match, zero for other successes and two for errors.
     """
     try:
-        commands = {"show-config": 0, "compare": 2, "scan": 1, "calibrate": 2}
+        commands = {
+            "show-config": (),
+            "compare": ("FILE:LINE", "FILE:LINE"),
+            "scan": ("PATH",),
+            "calibrate": ("REPORT.json", "LABELS.jsonl"),
+        }
+        help_requested = sys.argv[1:] in (["-h"], ["--help"])
+        if help_requested or sys.argv[1:] in (["-v"], ["--version"]):
+            print(f"codesim {version('codesim')}")
+            if help_requested:
+                print("\nUsage:")
+                for command, positionals in commands.items():
+                    print("  codesim", command, *positionals, "[OVERRIDE ...]")
+                print("  codesim -h | --help")
+                print("  codesim -v | --version")
+            return 0
         if len(sys.argv) < 2 or sys.argv[1] not in commands:
             raise ValueError(f"Usage: codesim {' | '.join(commands)}")
         command = sys.argv[1]
-        count = commands[command]
+        count = len(commands[command])
         args = sys.argv[2:2 + count]
         if len(args) != count:
             raise ValueError(f"{command}: expected {count} positional arguments")
