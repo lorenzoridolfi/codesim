@@ -185,7 +185,7 @@ def publish(report: Report, settings: Settings, sources: Sources) -> None:
         text(report)
         return
     data = {
-        "tool": "codesim", "version": "1.0.0", "parameters": asdict(settings),
+        "tool": "codesim", "version": "0.1.0-alpha", "parameters": asdict(settings),
         "config_sources": asdict(sources), "stats": asdict(report.stats),
         "skipped_files": [{"file": name, "line": line} for name, line in report.skipped_files],
         "pairs": [_measured(pair, result) for pair, result in report.pairs],

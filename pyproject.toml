@@ -1,6 +1,6 @@
 [project]
 name = "codesim"
-version = "1.0.0"
+version = "0.1.0-alpha"
 description = "Find and explain structural similarities in Python, JavaScript and TypeScript code."
 keywords = [
     "code-similarity",
