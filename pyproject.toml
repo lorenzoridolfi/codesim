@@ -2,6 +2,23 @@
 name = "codesim"
 version = "1.0.0"
 description = "Find and explain structural similarities in Python, JavaScript and TypeScript code."
+keywords = [
+    "code-similarity",
+    "code-search",
+    "code-reuse",
+    "duplicate-code",
+    "embeddings",
+    "unixcoder",
+    "ast",
+    "tree-edit-distance",
+    "apted",
+    "tree-sitter",
+    "static-analysis",
+    "python",
+    "javascript",
+    "typescript",
+    "react",
+]
 readme = "README.md"
 authors = [
     { name = "Lorenzo Ridolfi", email = "lorenzo@colorpixel.com.br" }

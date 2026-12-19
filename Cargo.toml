@@ -4,6 +4,7 @@ version = "1.0.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
+keywords = ["code-similarity", "tree-edit-distance", "apted", "ast", "duplicate-code"]
 build = "rust/build.rs"
 
 [lib]
