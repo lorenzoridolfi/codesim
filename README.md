@@ -2,6 +2,8 @@
 
 **Find reusable code in Python, JavaScript, TypeScript, JSX, and TSX.**
 
+Think of `codesim` as embeddings for code structure. A text embedding turns each sentence into a vector and finds sentences with the same meaning even when the words differ. `codesim` does the same for functions, methods, and classes: it finds code with the same structure even when the names differ. You can use it the way you use embeddings, to search, find duplicates, group related code, and check new code against an existing codebase. Unlike an embedding score, each match also shows exactly which lines differ.
+
 `codesim` searches for similar functions, methods, and classes. It can find a Python function you wrote under a different name, locate an existing JavaScript implementation of a TypeScript function, or match a React component in TSX to its JSX counterpart.
 
 Run `codesim scan . jobs=1` from your project directory. **Both `scan` and `compare` use UniXcoder embeddings by default.** You can omit the `embedding` option.
